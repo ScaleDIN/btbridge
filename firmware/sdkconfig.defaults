@@ -1,0 +1,53 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_COMPILER_OPTIMIZATION_SIZE=n
+
+# --- Rescue bootloader: shared RTC word between bootloader and app ---
+CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC=y
+CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0x10
+CONFIG_BOOTLOADER_LOG_LEVEL_INFO=y
+
+# Hangs must turn into resets so the bootloader can count them.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=8
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+
+# PSRAM (8 MB octal-capable, AP 3.3V on this module; quad mode is the safe default)
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+
+# Console goes to TinyUSB CDC (set up in app); keep UART0 as secondary
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# TinyUSB (esp_tinyusb)
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_COUNT=1
+CONFIG_TINYUSB_HID_COUNT=2
+CONFIG_TINYUSB_MSC_ENABLED=n
+CONFIG_TINYUSB_DESC_PRODUCT_STRING="BTBridge"
+CONFIG_TINYUSB_DESC_CDC_STRING="BTBridge console"
+
+# --- Bluetooth LE HID host (Bluedroid + esp_hid). ESP32-S3 has no BT Classic. ---
+CONFIG_BT_ENABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=y
+CONFIG_BT_BLE_ENABLED=y
+CONFIG_BT_GATTC_ENABLE=y
+# The GATT server must stay on: without it Bluedroid silently drops every ATT request a peripheral
+# sends us, the peripheral's 30 s ATT timeout expires and it disconnects (Logitech M650, 2026-11-19).
+CONFIG_BT_GATTS_ENABLE=y
+CONFIG_BT_BLE_SMP_ENABLE=y
+# esp_hid uses the legacy (4.2) scan/connect API
+CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y
+CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n
+# room for every input report of a keyboard + a mouse
+CONFIG_BT_GATTC_NOTIF_REG_MAX=24
+CONFIG_BT_GATTC_MAX_CACHE_CHAR=80
+CONFIG_BT_SMP_MAX_BONDS=8
+# remember each bonded device's GATT database: reconnects skip service discovery
+CONFIG_BT_GATTC_CACHE_NVS_FLASH=y

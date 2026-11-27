@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTBridge installer</title>
+<meta name="description" content="Install the BTBridge firmware on an ESP32-S3 dongle from the browser.">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #5d6676; --line: #dfe3ea;
+    --accent: #2f6fdf; --accent-text: #fff; --warn-bg: #fff6e0; --warn-line: #f0d48a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #9aa3b2; --line: #2c3340;
+            --accent: #5b93f5; --accent-text: #0b0e13; --warn-bg: #2b2412; --warn-line: #6b5520; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 2rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lead { color: var(--muted); margin: 0 0 28px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px 24px;
+          margin-bottom: 18px; }
+  h2 { font-size: 1.15rem; margin: 0 0 12px; }
+  ol { margin: 0; padding-left: 1.3em; }
+  li { margin: 6px 0; }
+  .install { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 18px; }
+  .install-btn { appearance: none; border: 0; border-radius: 8px; padding: 12px 22px; cursor: pointer;
+                 background: var(--accent); color: var(--accent-text); font: 600 1rem system-ui, sans-serif; }
+  .version { color: var(--muted); font-size: .9rem; }
+  .note { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: 10px 14px;
+          margin-top: 14px; font-size: .95rem; }
+  code { font: .9em ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--bg);
+         border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  pre code { border: 0; padding: 0; background: none; }
+  a { color: var(--accent); }
+  footer { color: var(--muted); font-size: .9rem; margin-top: 28px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>BTBridge</h1>
+  <p class="lead">Bluetooth LE keyboards and mice in, a plain USB keyboard and mouse out, so they work in
+    BIOS/UEFI setup too. Firmware for the ESP32-S3 "Pocket-Dongle-S3-0.96".</p>
+
+  <div class="card">
+    <h2>Install or update from this page</h2>
+    <ol>
+      <li><strong>Put the dongle in flash mode.</strong>
+        <ul>
+          <li>First install: hold the dongle's button while you plug it in, then let go.</li>
+          <li>Already running BTBridge: tap the button 3 times, then hold it for 1.5 s on the
+            "Flash mode?" screen.</li>
+        </ul>
+        The screen goes dark in flash mode; that is expected.</li>
+      <li>Click <strong>Install</strong> and pick the port named <em>USB JTAG/serial debug unit</em>.</li>
+      <li>When it says the installation is done, unplug the dongle and plug it back in.</li>
+    </ol>
+    <div class="install">
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate" class="install-btn">Install</button>
+        <span slot="unsupported">This browser can't flash devices. Use Chrome or Edge on a computer, or the
+          command line below.</span>
+        <span slot="not-allowed">Open this page over https to install.</span>
+      </esp-web-install-button>
+      <span class="version" id="ver"></span>
+    </div>
+    <p class="note">Updating keeps your paired devices. If the installer offers "Erase device", leave it unticked
+      unless you want a completely fresh start (all pairings and settings are cleared).</p>
+  </div>
+
+  <div class="card">
+    <h2>Pairing a keyboard or mouse</h2>
+    <ol>
+      <li>Put the keyboard or mouse in pairing mode. It must be <strong>Bluetooth LE</strong>; older
+        Bluetooth Classic-only devices can't work with this chip.</li>
+      <li>Tap the dongle's button once. It looks for devices for 60 s.</li>
+      <li>If a 6-digit code appears, type it on the keyboard and press Enter within 30 s (the bar under the
+        code shows the time left).</li>
+    </ol>
+    <p>Button: <strong>1&times;</strong> pair &middot; <strong>2&times;</strong> flip the screen &middot;
+      <strong>3&times;</strong> flash mode &middot; <strong>hold 1.5 s</strong> forget a device.</p>
+  </div>
+
+  <div class="card">
+    <h2>Command line instead</h2>
+    <p>With Python 3 installed, download <code>btbridge-v&lt;version&gt;.bin</code> from the
+      <a href="https://github.com/ScaleDIN/btbridge/releases/latest">latest release</a>, put the dongle in flash
+      mode (above) and run:</p>
+<pre><code>python -m pip install esptool
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.0.0.bin</code></pre>
+    <p>This writes a complete image, so it also clears paired devices and settings. The dongle restarts into BTBridge by itself.</p>
+  </div>
+
+  <footer>Source, documentation and issues: <a href="https://github.com/ScaleDIN/btbridge">github.com/ScaleDIN/btbridge</a>
+    &middot; MIT license.</footer>
+</main>
+<script>
+  fetch("manifest.json").then(r => r.json()).then(m => {
+    document.getElementById("ver").textContent = "Version " + m.version;
+    document.querySelectorAll("pre code").forEach(c => c.textContent = c.textContent.replace(/btbridge-v[\d.]+\.bin/, "btbridge-v" + m.version + ".bin"));
+  }).catch(() => {});
+</script>
+</body>
+</html>

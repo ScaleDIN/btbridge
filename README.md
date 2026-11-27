@@ -1,0 +1,140 @@
+# BTBridge
+
+**Use Bluetooth keyboards and mice anywhere a USB one works, including the BIOS.**
+
+BTBridge is firmware for a small ESP32-S3 USB dongle with a screen. You pair your Bluetooth LE keyboard and
+mouse with the dongle; the computer only sees an ordinary wired USB keyboard and mouse. That means they work
+in BIOS/UEFI setup, boot menus and on machines where you can't (or don't want to) pair Bluetooth, with no
+drivers or software on the computer.
+
+<p align="center">
+  <img src="docs/img/home.png" width="240" alt="Home screen: paired devices and their state">
+  <img src="docs/img/passkey.png" width="240" alt="Pairing code screen with its 30-second bar">
+</p>
+
+- Keyboard and mouse at the same time (up to 3 devices connected, 8 remembered), input merged into one
+  keyboard and one mouse
+- Works in BIOS/UEFI setup (USB boot protocol), checked on two different PCs
+- About 2 ms added delay; devices reconnect in under a second when they wake up
+- Media keys (volume, play/pause, …) and the Caps Lock light on the keyboard work
+- Everything is done with the dongle's single button: pairing, forgetting devices, flipping the screen,
+  firmware updates
+- Battery level of each device on the screen, with a warning when one runs low
+
+**[Install it from your browser →](https://scaledin.github.io/btbridge/)** (Chrome or Edge)
+
+## What you need
+
+- **The dongle:** an ESP32-S3 dongle with a 0.96" LCD sold as **"Pocket-Dongle-S3-0.96"**, often listed as
+  "T-Dongle-S3" or "ESP32-S3 dongle 0.96 inch LCD". It has a USB-A plug, a 80x160 colour screen and one
+  button. (LilyGO's own T-Dongle-S3 is wired differently and needs changes to
+  [board.h](firmware/components/board/include/board.h).)
+- **Bluetooth LE devices.** The ESP32-S3 only speaks Bluetooth Low Energy. Most current keyboards and mice
+  are LE, but some older or cheaper ones are "Bluetooth Classic" only and will never show up. If a device
+  says Bluetooth 4.0 or later and works with an iPad, it's almost certainly LE.
+
+## Installing
+
+### From the browser (easiest)
+
+1. Put the dongle in **flash mode**:
+   - **First time:** hold the button while you plug the dongle in, then let go. The screen stays dark.
+   - **Updating BTBridge:** tap the button 3 times, then hold it for 1.5 s on the "Flash mode?" screen.
+2. Open **https://scaledin.github.io/btbridge/** in Chrome or Edge, click **Install** and pick the port
+   called *USB JTAG/serial debug unit*.
+3. When it's done, unplug the dongle and plug it back in.
+
+Updating this way keeps your paired devices.
+
+### From the command line
+
+With Python 3: download `btbridge-v<version>.bin` from the
+[latest release](https://github.com/ScaleDIN/btbridge/releases/latest), put the dongle in flash mode (above),
+then:
+
+```
+python -m pip install esptool
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.0.0.bin
+```
+
+This writes the complete image, so it also clears paired devices and settings. The dongle restarts into
+BTBridge by itself.
+
+### From source
+
+See [DEVELOPMENT.md](DEVELOPMENT.md#building-from-source). Once BTBridge runs, `python tools/flash.py`
+reflashes it over USB without touching the button.
+
+## Using it
+
+### Pairing
+
+1. Put your keyboard or mouse into pairing mode (usually a long press on a Bluetooth or connect key).
+2. Tap the dongle's button once. It searches for 60 s and connects to the nearest device in pairing mode.
+3. If a 6-digit code appears, **type it on the keyboard and press Enter within 30 seconds**. The bar under the
+   code shows the time left; Bluetooth doesn't allow more.
+
+<p align="center">
+  <img src="docs/img/paired.png" width="240" alt="Paired screen">
+</p>
+
+Paired devices reconnect by themselves whenever they're switched on or wake up.
+
+### The button
+
+| Press | Does |
+|---|---|
+| **1×** | Pair a new device (again = cancel) |
+| **2×** | Flip the screen upside down (remembered) |
+| **3×** | "Flash mode?": hold 1.5 s to enter flash mode for an update; a tap cancels |
+| **Hold 1.5 s** | "Forget device" menu |
+
+In the **Forget device** menu, tap to move to the next entry and hold 1.5 s to forget the highlighted device,
+forget all of them, or go back. It closes by itself after 15 s.
+
+<p align="center">
+  <img src="docs/img/forget.png" width="240" alt="Forget device menu">
+  <img src="docs/img/flashmode.png" width="240" alt="Flash mode confirmation">
+</p>
+
+Before giving the dongle to someone else: hold the button, tap to "Forget all", hold.
+
+### The screen
+
+One line per paired device: the connected ones with a battery level and a dot that flickers while it sends
+input, the others as "asleep" (press a key or move the mouse to wake them). The badge at the top right shows
+the computer's state: **PC** (normal), **BIOS** (the computer asked for the simple boot protocol), sleep, or
+no USB. **CAPS** appears while Caps Lock is on.
+
+## Troubleshooting
+
+| Problem | Try |
+|---|---|
+| The code screen ran out before I finished | Tap the button and pair again; type the 6 digits and Enter within 30 s. |
+| "No device found" | Make sure the device is in pairing mode and is Bluetooth LE (see above). Keep it close. |
+| The first key after the keyboard wakes up is lost | Normal for Bluetooth keyboards: the waking key only wakes it. At a boot screen, tap a key first, then press Del/F2. |
+| A device you reset shows up twice | Some devices get a new address when re-paired. Forget the old "asleep" entry. |
+| Screen stays dark after an update | Unplug the dongle and plug it back in. |
+| Something went badly wrong | Hold the button while plugging in and install again from the browser. A firmware that keeps crashing also drops into flash mode by itself after three tries. |
+
+## Limits
+
+- Bluetooth LE only (no Bluetooth Classic devices).
+- Up to 3 devices connected at the same time and 8 remembered. Pairing a 9th forgets the one used least recently.
+- More than 6 keys held at once count as too many (a USB boot keyboard limit, the same as many wired ones).
+- Power, sleep and wake keys are forwarded but haven't been tried with a real keyboard yet.
+
+## More
+
+- [DEVELOPMENT.md](DEVELOPMENT.md): how it works, measurements, the USB console, building, and the rules that
+  keep the dongle flashable without the button
+- Bug reports and device reports (worked / didn't) are welcome as
+  [issues](https://github.com/ScaleDIN/btbridge/issues). For a device that misbehaves, the report map it
+  prints on the USB console helps a lot.
+
+## License
+
+[MIT](LICENSE). The screen uses the [Inter](https://rsms.me/inter/) font (SIL Open Font License) and
+[Tabler Icons](https://tabler.io/icons) (MIT); see
+[firmware/components/board/fonts](firmware/components/board/fonts/README.md). Built on Espressif's ESP-IDF
+(Apache 2.0).

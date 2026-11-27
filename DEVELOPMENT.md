@@ -1,0 +1,244 @@
+# BTBridge development notes
+
+The development log: how each stage was built and verified, measurements, the rules that keep the dongle
+flashable without the button, and the gotchas found on the way. For installing and using BTBridge, see the
+[README](README.md).
+
+## Building from source
+
+Needs ESP-IDF 5.5 and Python 3 with esptool (5.x) and pyserial (Pillow too for `tools/lcdshot.py` and
+`tools/gen_gfx.py`).
+
+```
+idf.py -C firmware build             # any ESP-IDF 5.5 setup
+python tools/flash.py                # flash: no button needed once BTBridge runs (see Stage 0)
+python tools/flash.py monitor        # the USB console
+```
+
+On Windows with a PlatformIO-installed ESP-IDF, `tools\idf.ps1` sets up the environment (see "Everyday commands").
+For the very first flash, put the dongle in flash mode by holding the button while plugging it in.
+
+Releases: bump `PROJECT_VER` in `firmware/CMakeLists.txt`, build, then `python tools/release.py`. It writes the
+browser installer's files (`docs/manifest.json`, `docs/firmware/`) and a full image in `dist/` for the GitHub
+release.
+
+## Status
+
+**Stage 2 — BLE keyboard/mouse host (mouse verified 2026-11-18, keyboard + media keys 2026-11-19).**
+Bluedroid + ESP-IDF `esp_hidh` (HID-over-GATT central).
+**Verified with an "M87 BT2" BLE keyboard** (VID 245a PID 8276; combo map: boot-like keyboard ID 1 + LED
+output, NKRO bitmap ID 6, consumer ID 2, system control ID 3, pointer ID 4): paired with Just Works (it did
+not ask for a passkey), all letters/digits/modifiers/several keys at once,
+Caps Lock light on the keyboard follows the PC, media keys reach Windows, auto-reconnect after dongle reboot
+(usable 1.9–2.0 s after power-on when the keyboard is awake) and after the keyboard slept (0.8 s from the
+first key press — **that waking key itself is lost**, a normal BLE keyboard trait: at boot, tap a key, then
+press Del/F2). Keyboard latency with logging off: median **1.8 ms**, p99 2.7 ms (same as the mouse).
+Keyboard quirk, not a dongle issue: its Fn+F1–F6 don't match its manual in either mode (Fn+Tab toggles
+plain F-keys ↔ brightness−/brightness+/My Computer / Home / Calculator/Player); Fn+F7–F12 match. Codes are passed
+through unchanged; no remap (decided 2026-11-19).
+**Verified with a Microsoft Bluetooth Mouse 3600** (VID 045e PID 0916, 16-bit deltas, report ID 0x1A):
+pairing (Just Works), cursor, left/right/middle click, wheel/tilt, battery level, and automatic reconnect
+after power-cycling the mouse. Its report map is in the unit tests. Crash-loop safety net re-tested: passes.
+**Measured 2026-11-18 (console `lat`, `bt`), Microsoft Mouse 3600:**
+- Dongle latency, BLE notification → host collected the USB report (1024 reports): median **1.9 ms**,
+  p99 2.5 ms, max 2.5 ms (BT stack → handler 0.4 ms, convert/queue 0.5 ms, USB poll wait ≤ 1.1 ms).
+- Radio: connection interval **7.5 ms** (the BLE minimum; peripheral latency 60 only applies while idle).
+- Reconnect after a dongle reboot with the mouse awake: USB enumerated 1.2 s, BT ready 1.0 s, mouse seen
+  2.7 s (the mouse only notices the old link is gone after its 3 s supervision timeout), link 2.8 s,
+  encrypted 3.0 s, **HID ready 5.4 s** — 2.4 s of that was GATT discovery + reads at Bluedroid's slow default
+  initial connection interval. Reports sent before that finishes are dropped ("drop notif ... not registered").
+- **Reconnect speed-up (same day):** connect at 7.5–15 ms (now 7.5–11.25 ms, see below) from the start (`esp_ble_gap_set_prefer_conn_params`
+  before opening) + GATT database cached in NVS (`CONFIG_BT_GATTC_CACHE_NVS_FLASH`). Device seen → usable:
+  2.7 s before → **1.6 s** on the first connect (fills the cache) → **0.77 s** on every cached reconnect
+  (3 runs: 0.77 / 0.78 / 0.78 s; encrypted → HID ready 0.6 s, was 2.4 s). No more dropped reports.
+  At a cold PC boot: BT is ready 1.0 s after power-on, so a keyboard you touch right away is usable at ≈ 1.8 s.
+  The remaining 0.6 s is esp_hidh re-reading characteristic values (report map etc.); caching those ourselves
+  would be the next step if ever needed.
+**Keyboard + mouse together (2026-11-19), M87 keyboard + Logitech M650 L B** (VID 046d PID b032, 12-bit X/Y,
+Secure Connections bonding): 3 minutes of simultaneous use, no disconnects or freezes, both links at 11.25 ms,
+latency median 1.7 ms / p99 2.2 ms / max 2.7 ms. Both reconnect by themselves after a dongle reboot.
+Findings from getting there (keep these):
+- **The Bluedroid GATT server must stay enabled** (`CONFIG_BT_GATTS_ENABLE=y`). With it off, Bluedroid
+  silently drops every ATT *request* a peripheral sends us (`gatt_data_process` only calls
+  `gatt_server_handle_client_req` when GATTS is compiled in), so the peripheral's 30 s ATT transaction timeout
+  expires and it disconnects (reason 0x13). The Logitech queries the host's GATT database after connecting and
+  dropped every 30 s (a ~0.4 s freeze each time); keyboards/MS mouse never ask, so they were unaffected.
+- With **two links up, the ESP32-S3 controller refuses every connection update below 15 ms** ("Invalid
+  Param" 0x12; updates to >= 15 ms work, and the interval chosen when a link is *created* is not limited).
+  Not fixable from our side (closed controller; CE-length options ORIGINAL/CE/SD and answering the peripheral's
+  L2CAP request "unacceptable" made no difference). Harmless in practice: both devices keep working. So new
+  links are created at **7.5–11.25 ms** (`esp_ble_gap_set_prefer_conn_params(…, 6, 9, …)`) instead of 7.5–15 ms,
+  otherwise the second device ends up at 15 ms.
+- **Background reconnect scan is 10 % duty (30 ms / 300 ms) while any device is connected**, 60 % otherwise
+  (pairing, nothing connected) — so a paired-but-switched-off device costs connected devices little air time.
+- Diagnostics: `bgscan 0|1` (turn the background reconnect scan off/on — careful, a device that drops then
+  can't reconnect), `connupd <addr> <min> <max> <latency> <timeout>` (request parameters on one link).
+**BIOS verified (2026-11-19):** on this PC the BIOS setup opened with the BLE keyboard (Del/F2 through the dongle)
+and both the M87 keyboard (arrows, Enter, Esc, Caps Lock) and the Logitech mouse pointer worked in it.
+The console `usblog` keeps USB events in RAM (mount, suspend/resume, SET_PROTOCOL, reports sent in boot
+protocol) — but this PC cuts USB power on every restart, including leaving the BIOS, so the BIOS session itself
+was not captured: whether this firmware uses boot or report protocol is unknown (both work).
+**Second BIOS (2026-11-19): Lenovo ThinkPad X1 Carbon Gen 12** — the firmware selects **boot protocol** (LCD showed
+BOOT), and keyboard + mouse both worked, so the 3-byte boot mouse / plain boot keyboard path is verified too.
+**Passkey entry verified 2026-11-28** with a keyboard that asks for a code: it paired, but only after a few tries: the earlier tries ran out of time. Bluetooth allows a fixed 30 s
+to type the code (SMP timeout, enforced by the keyboard too), so the code screen now shows a 30 s bar (amber for the
+last 10 s).
+**Not yet verified:** system keys (power/sleep/wake) from a real
+keyboard, three devices at once.
+- **The button** (the dongle's only button; everything a user needs works without a PC). Taps are
+  counted and act 350 ms after the last one. Gestures changed 2026-11-19 (new layout not yet tried by hand):
+  - 1× = pairing mode on/off
+  - 2× = flip the screen 180° (saved; same as console `rotate`)
+  - 3× = **"Flash mode?"** screen: **hold 1.5 s = flash mode** (bar fills); a tap or 5 s without input cancels.
+  - **hold 1.5 s = "Forget device" menu** (a bar fills while held; let go earlier = nothing). In the menu:
+    tap = next entry (each paired device, "Forget all", "Back"), **hold 1.5 s = do the highlighted entry**
+    (the line fills red, or green for Back; letting go early does nothing). Closes itself after 15 s.
+    The hold that opens the menu does nothing else; let go first.
+- **Pair:** tap the button or console `pair` → 60 s pairing mode; the dongle connects to the strongest
+  advertising HID device (`pair aa:bb:cc:dd:ee:ff` = only that one). Put the keyboard in pairing mode first.
+  Keyboards get **passkey entry**: the 6-digit code appears big on the LCD (and in the console) — type it
+  on the BT keyboard, then Enter, within 30 s (the bar under the code). Mice pair without a code (Just Works).
+- **Screen** (`firmware/main/ui.c`): home = one line per paired device (connected first: icon, name,
+  activity dot while it sends input, battery bar + %; others greyed "asleep"; "+N more" when they don't
+  fit), a PC / BIOS / sleep / no USB badge and CAPS. Pairing shows a countdown, then "Paired" or "Not paired"
+  with the reason in plain words (wrong code, timed out, device refused, no device found); a red banner
+  when a device drops below 15 % battery. Titles, big numbers and icons are anti-aliased (Inter + Tabler
+  Icons, `components/board/fonts/README.md`), small text stays the crisp 5x7 pixel font. Names of devices
+  that are not connected come from NVS (saved on every connection).
+  Console: `shot` dumps the screen, `python tools\lcdshot.py COM19 out.png [scale] ["command" wait]` saves
+  it as a PNG; `uitest ok <name> | fail <reason> | lowbat <name> <pct>` shows the result/battery screens;
+  `uitest passkey` shows the code screen for 30 s; `uitest confirm | holdbar | flashscreen` show the button screens as still images (`lcd` resumes).
+- **Paired-device limits:** 3 connected at once, 8 remembered (`CONFIG_BT_SMP_MAX_BONDS`), 5 lines on the
+  screen. Bluedroid silently drops a bond when a 9th is added (whichever sits last in its list — usually the
+  new one), so when pairing starts with all 8 slots taken the dongle forgets the **least recently used**
+  device that isn't connected and says so on the pairing screen (not tested yet: needs 8 devices).
+  To forget a device yourself: hold the button 1.5 s (forget menu), or console `unpair <aa:bb:cc:dd:ee:ff>` / `unpair all`.
+  Some devices (e.g. the Logitech M650) come back with a new address after being reset and re-paired; the
+  old entry then stays as "asleep" until you `unpair` it.
+- **Bonds** are kept in NVS; bonded devices reconnect automatically (background scan whenever a bonded
+  device isn't connected). Up to 3 devices at once (e.g. keyboard + mouse); their input is merged.
+- **Reports:** each device's report map is parsed (`firmware/main/hid_parse.c`) and every input report is
+  converted to the boot keyboard/mouse format (report IDs, NKRO bitmaps, 12/16-bit mouse deltas handled;
+  more than 6 keys = rollover).
+- **Media keys + system control** (volume, play/pause, calculator, …; power/sleep/wake) are forwarded
+  unchanged as extra report IDs on the USB **mouse** interface (ID 1 mouse, 2 consumer, 3 system control).
+  No extra USB endpoint: the S3 has only 5 IN endpoints and keyboard + mouse + CDC already use 4. The keyboard
+  interface is untouched (BIOS); in boot protocol only the 3-byte mouse report is sent. Windows shows
+  "HID-compliant consumer control device" + "HID-compliant system controller"; COM19 unchanged.
+  Console test: `media e9` (Volume Up). One media and one system key at a time (first device holding one wins).
+  Host lock LEDs are written back to the keyboard's LED output report.
+- On disconnect all keys/buttons from that device are released (no stuck keys).
+- Console: `bt`, `pair [addr]`, `unpair <addr|all>`, `scan [secs]`, `btlog 1` (raw input reports),
+  `lat [reset]` (latency + startup timeline), `reboot`, `rotate [0|180]` (display orientation, saved in NVS).
+  On connect the console prints the device's report map(s) — useful when debugging a device.
+
+**Stage 1 — USB keyboard + mouse (done 2026-11-18).** The dongle enumerates as a composite device
+(VID 303A PID 4009): HID **boot keyboard** (interface 0), HID **boot mouse** (interface 1) and the CDC
+console (interfaces 2–3, COM19 here). Verified on Windows: "HID Keyboard Device" + "HID-compliant mouse";
+Scroll Lock taps toggle the host state and the host's lock-LED reports come back to the dongle (shown on the
+LCD); mouse moves the cursor. Reports switch to the exact 3-byte boot format when a BIOS selects boot
+protocol. **Works in this PC's BIOS** (see Stage 2). Code: `firmware/main/usb_hid.c` (`hid_kbd_send()`,
+`hid_mouse_send()`, `hid_kbd_leds()`) — the BLE side will call these.
+
+**Stage 0 — remote-flashable base (done 2026-11-18).**
+
+Remote-flashable base. **You never need to press the button for flashing** (verified):
+
+| Path | How | Verified |
+|---|---|---|
+| Normal reflash | `python tools/flash.py` → 1200-baud touch on the app's CDC port → custom bootloader enters ROM download mode → esptool flashes → watchdog reset → app | yes, repeatedly |
+| Broken build | app crashes/hangs 3 boots in a row without confirming health → bootloader drops into ROM download mode by itself | yes (crash-test build) |
+| On site | tap the button 3×, then hold it 1.5 s on the "Flash mode?" screen | not tested |
+| Last resort | hold the button while plugging in | yes |
+
+Hardware: ESP32-S3 (QFN56) rev v0.2, 16 MB flash, 8 MB PSRAM.
+Board is a **"Pocket-Dongle-S3-0.96"** (looks like / sold as T-Dongle-S3, but wired differently).
+Confirmed by the vendor schematic (`vendor/extracted/ESP32-S3-0.96LCD (1).pdf`, rev 4/24/2025), the vendor
+TFT_eSPI `User_Setup.h`, and the shipped firmware:
+- LCD ST7735S 80x160 IPS: SCLK 10, MOSI 11, CS 12, DC 13, RST 14; BGR, inversion on, window offset x+1/y+26.
+  **Backlight is hard-wired on** (LEDK → 10 Ω → GND) — no GPIO. (The vendor firmware sets GPIO21 high, but it isn't connected to the LCD.)
+- microSD (TF1, 10k pull-ups): SPI mode CLK 17, MOSI/CMD 18, MISO/D0 16, CS/D3 47; D1 = 15, D2 = 48.
+- The button (K1, the only one; unlabeled on the case) = GPIO0, the BOOT strap pin. **No RGB LED.** Flash W25Q128 (16 MB); ESP32-S3 with 8 MB embedded PSRAM (currently not enabled correctly — set octal mode if we ever need it).
+- Solder pads: GPIO1–9, 40, 41, 42, 43 (U0TXD), 44 (U0RXD), 45, plus 5V / 3V3 / GND.
+
+LCD verified working. Orientation: `rotate 0|180` on the console (saved in NVS, applied at the next redraw);
+the default when nothing is saved is `LCD_ROTATE_180` in `board.h` (currently 180).
+
+`vendor/` holds the vendor package `Dongle-S3-0.96.7z` (Google Drive link from the seller) and its extracted
+contents: schematic, ESP32-S3 datasheet (CN), Arduino demos (TFT_eSPI/LVGL/BLE-mouse), the ESP-IDF
+"usb_msc_wireless_disk" source behind the shipped firmware, prebuilt demo binaries, and a USB driver zip.
+Reference only; nothing from it is built into this project.
+
+## Everyday commands (PowerShell, from this folder)
+
+```
+powershell -ExecutionPolicy Bypass -File tools\idf.ps1 build      # build (any idf.py command works)
+python tools\flash.py                                              # flash, no buttons
+python tools\flash.py monitor                                      # app console (status line every 2 s)
+python tools\flash.py dl | reset                                   # enter / leave ROM download mode
+python tools\flash.py restore                                      # write backup/factory_full_16MB.bin back (make your own first:
+                                                                   #   esptool read_flash 0 0x1000000 ...; not in git)
+```
+
+HID parser unit tests on the PC (Git Bash; the specs file works around a space in the profile path, see Gotchas):
+```
+gcc -dumpspecs | sed 's/default-manifest.o%s//' > /tmp/specs
+gcc -specs=/tmp/specs -Wall -Wextra -I firmware/main tools/test_hid_parse.c firmware/main/hid_parse.c -o /tmp/t.exe && /tmp/t.exe
+```
+
+`python` = any Python 3 with esptool (5.x) and pyserial; Pillow as well for `tools\lcdshot.py` and `tools\gen_gfx.py`.
+Ports: app = COM19 (VID 303A PID 4009; was COM18/PID 4001 in stage 0), ROM download = COM17 (PID 1001).
+
+## Layout
+
+- `firmware/bootloader_components/rescue_hook/` — custom 2nd-stage bootloader hook (the rescue logic)
+- `firmware/components/rescue/` — app API: `rescue_init()`, `rescue_mark_healthy()`, `rescue_reboot_to_download()`
+- `firmware/components/board/` — LCD (ST7735 via esp_lcd), APA102 LED, pin map
+- `firmware/main/main.c` — app: console, 1200-baud trigger task, button (tap = pair), LCD status
+- `firmware/main/usb_hid.c` — USB composite (boot keyboard + boot mouse + CDC)
+- `firmware/main/bt_hid.c` — BLE HID host: scan / pair / bond / reconnect, reports → USB, LEDs back
+- `firmware/main/hid_parse.c` — report-map parser/translator (unit test: `tools/test_hid_parse.c`)
+- `firmware/main/ui.c` — screens; `firmware/components/board/gfx_data.c` — generated anti-aliased glyphs
+  (`tools/gen_gfx.py`), blending in `components/board/lcd.c`
+- `tools/lcdshot.py` — screenshot of the LCD over the console
+- `tools/idf.ps1` — runs ESP-IDF 5.5.5 (from PlatformIO) with the right toolchain/env
+- `tools/flash.py` — button-free flashing
+- `backup/factory_full_16MB.bin` — full original flash (verified against on-chip MD5)
+
+## Rules for the next stages (don't break the escape hatch)
+
+1. Keep calling `rescue_init(…)` early in `app_main` and keep the `rescue_task` + 1200-baud trigger
+   whenever TinyUSB is up (when adding HID, keep a CDC interface in the composite device).
+2. Never print/log in the reboot-to-download path (CDC console may be closed; `esp_rom_printf`
+   can touch the USB PHY TinyUSB owns).
+3. Keep long-running loops subscribed to the task WDT, so hangs become reboots the bootloader counts.
+4. Test the safety net after big changes:
+   `tools\idf.ps1 -B build_crashtest -DBTBRIDGE_CRASH_TEST=1 build` then
+   `python tools\flash.py flash build_crashtest` (run both from the repo root; `-B` is relative to the
+   current folder) — board must end up on COM17 by itself; then `python tools\flash.py` restores the normal build.
+   Needed after changes to the bootloader, rescue code, USB init or early startup — not for every change.
+   Last run: 2026-11-18 with stage 2 (BT init in startup) — passed.
+
+## Gotchas found while setting this up
+
+- **A space in the Windows user-profile path (e.g. `C:\Users\<First Last>`) breaks tools.** Workarounds in place:
+  - toolchain via junction `C:\Users\Public\xtensa-esp-elf-14.2.0` (PlatformIO's gcc wrapper fails);
+  - ESP-IDF via junction `C:\Users\Public\esp-idf-5.5.5` (the bt component's linker-fragment path is split at
+    the space → `ninja: 'C:/Users/<First>', needed by sections.ld`). Changing IDF_PATH needs a fresh build dir;
+  - host MinGW gcc can't link (`default-manifest.o` path) → specs file without it (see unit tests).
+- `sdkconfig` is committed; new options in `sdkconfig.defaults` only apply after deleting `firmware/sdkconfig`.
+- On this board an RTS reset over USB-Serial-JTAG always re-enters download mode → leave it with
+  esptool `--after watchdog-reset`.
+- The LilyGO pin map does not apply to this board (see Hardware); the esp_lcd ST7789 driver was replaced by a native ST7735 init.
+- Reads larger than ~4 KB over USB-Serial-JTAG sometimes fail on specific data; writes are fine.
+- The bootloader must force a ~0.5 s USB disconnect before entering ROM download mode, or Windows
+  never notices the device changed and COM17 never appears.
+
+## Next steps
+
+1. Three devices at once.
+   If something misbehaves: `btlog 1` + the printed report map.
+2. **Important hardware limit:** the ESP32-S3 has **Bluetooth LE only**, no Bluetooth Classic.
+   It can only bridge **BLE** keyboards/mice (HOGP). Many keyboards are Classic-only (BR/EDR);
+   for those you'd need an ESP32 (original) for BT + an S2/S3 for USB, or a different chip.
+3. More BIOSes as they come along (`usblog` / the LCD's BOOT marker show which protocol they use).

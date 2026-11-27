@@ -1,0 +1,17 @@
+# build output
+firmware/build/
+firmware/build_crashtest/
+build_crashtest/
+firmware/managed_components/
+firmware/sdkconfig.old
+
+# kept locally only: seller package (~900 MB, third-party) and the original flash image
+# (it may contain saved Wi-Fi credentials from the factory firmware)
+vendor/
+backup/
+
+# local clone of the public repository (tools/publish.py --to build/public)
+/build/
+
+# release images (tools/release.py; attached to the GitHub release, not committed)
+/dist/
