@@ -1,0 +1,12 @@
+menu "BTBridge"
+
+config BTBRIDGE_HEADLESS
+    bool "Generic ESP32-S3 board: no screen"
+    default n
+    help
+        Build for any ESP32-S3 board without the dongle's LCD. Nothing is sent to the LCD pins,
+        keyboards pair without a code (Just Works), and holding the button for 5 s forgets every
+        paired device instead of opening the on-screen menu. The console (and its "shot" command)
+        still works. Set by sdkconfig.generic (tools/release.py builds it as firmware/build_generic).
+
+endmenu

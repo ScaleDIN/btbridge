@@ -895,7 +895,11 @@ esp_err_t bt_init(void)
     // Security: we can only *display* (LCD), so keyboards get passkey entry (type the code shown),
     // devices without input (mice) fall back to Just Works. Bond so reconnects are automatic.
     esp_ble_auth_req_t auth = ESP_LE_AUTH_REQ_SC_MITM_BOND;
+#if CONFIG_BTBRIDGE_HEADLESS
+    esp_ble_io_cap_t iocap = ESP_IO_CAP_NONE;          // no screen to show a code: Just Works for everyone
+#else
     esp_ble_io_cap_t iocap = ESP_IO_CAP_OUT;
+#endif
     uint8_t key_size = 16, keys = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
     esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth, 1);
     esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE, &iocap, 1);

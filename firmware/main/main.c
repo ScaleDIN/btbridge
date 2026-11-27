@@ -3,8 +3,8 @@
 //  - USB composite: HID boot keyboard (itf 0) + HID boot mouse (itf 1) + CDC console (itf 2-3).
 //  - BLE HID host (bt_hid.c): tap the button (or console "pair") to pair; bonded devices reconnect by themselves.
 //  - Open the CDC port at 1200 baud  -> reboot into ROM download mode (tools/flash.py does this).
-//  - Hold the button 5 s              -> same, when you are physically there (countdown from 1 s).
-//    Tap the button = pairing mode, double-tap = flip the screen 180 degrees.
+//  - Button: 3 taps, then hold 1.5 s -> same, when you are physically there. Other gestures: see
+//    "Button gestures" below.
 //  - Custom bootloader drops to ROM download mode after 3 crash/hang boots (see rescue_hook.c).
 //  - Main loop is watched by the task WDT, so a hang becomes a reboot instead of a dead dongle.
 
@@ -18,6 +18,9 @@
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_app_desc.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_idf_version.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "rescue.h"
@@ -102,17 +105,51 @@ static void rescue_task(void *arg)
 //   uitest ok|fail|lowbat ...   show the pairing-result / low-battery screens (testing);
 //                               uitest confirm|holdbar|flashscreen = still images of the button screens;
 //                               uitest passkey = the pairing-code screen with its 30 s bar
+//   diag                        everything for a bug report: version, chip, USB, Bluetooth, latency
 //   usblog                      USB events (mount, suspend, BIOS boot protocol) since power-on
 //   bgscan <0|1>                diagnostics: background reconnect scanning off/on
 //   connupd <addr> <min> <max> <lat> <to>   diagnostics: request connection parameters (1.25 ms / 10 ms units)
 //   gpio <n> <0|1> | fill <r> <g> <b> | lcd
 static void shot_line(const char *line) { printf("%s\n", line); }
 
+#if CONFIG_BTBRIDGE_HEADLESS
+#define BOARD_NAME "generic build, no screen"
+#else
+#define BOARD_NAME "Pocket-Dongle-S3 build"
+#endif
+
+// Console "diag": one block to paste into a bug report.
+static void print_diag(void)
+{
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    uint32_t flash = 0;
+    esp_flash_get_physical_size(NULL, &flash);     // the chip itself, not what the image header says
+    printf("=== BTBridge diagnostics ===\n");
+    printf("firmware %s (%s), ESP-IDF %s\n", esp_app_get_description()->version,
+           BOARD_NAME, esp_get_idf_version());
+    printf("chip ESP32-S3 rev %d.%d, flash %lu MB\n", chip.revision / 100, chip.revision % 100,
+           (unsigned long)(flash >> 20));
+    printf("uptime %lld s, reset reason %d, unconfirmed boots %u, free heap %lu\n",
+           (long long)(esp_timer_get_time() / 1000000), esp_reset_reason(), (unsigned)rescue_unconfirmed_boots(),
+           (unsigned long)esp_get_free_heap_size());
+    printf("--- USB\n");
+    printf("mounted=%d suspended=%d kbd=%s mouse=%s leds=0x%02x\n", usb_mounted(), usb_suspended(),
+           hid_kbd_is_boot() ? "boot" : "report", hid_mouse_is_boot() ? "boot" : "report", hid_kbd_leds());
+    usb_log_print();
+    printf("--- Bluetooth\n");
+    bt_print_status();
+    printf("--- latency\n");
+    bt_print_latency();
+    printf("=== end ===\n");
+}
+
 static void console_task(void *arg)
 {
     char line[64];
     while (1) {
         if (!fgets(line, sizeof line, stdin)) { clearerr(stdin); vTaskDelay(pdMS_TO_TICKS(50)); continue; }
+        if (line[0] == '\r' || line[0] == '\n' || line[0] == 0) continue;   // empty line (or the \n of a \r\n)
         int a = 0, b = 0, c = 0;
         if (strncmp(line, "shot", 4) == 0) {            // screen contents as hex (tools: see README)
             printf("SHOT %d %d\n", LCD_W, LCD_H);
@@ -139,6 +176,8 @@ static void console_task(void *arg)
                 s_lcd_hold = true; ui_draw_flash_mode();
             }
             else printf("uitest ok <name> | uitest fail <reason> | uitest lowbat <name> <percent>\n");
+        } else if (strncmp(line, "diag", 4) == 0) {   // everything useful for a bug report, in one go
+            print_diag();
         } else if (strncmp(line, "usblog", 6) == 0) {
             usb_log_print();
         } else if (strncmp(line, "bgscan", 6) == 0) {
@@ -204,7 +243,7 @@ static void console_task(void *arg)
         } else if (strncmp(line, "lcd", 3) == 0) {
             s_lcd_hold = false; printf("status redraw resumed\n");
         } else {
-            printf("? key <hex> [mod] | mouse <dx> <dy> [btn] | media <hex> | status | bt | pair [addr] | unpair <addr|all> |\n"
+            printf("? diag | key <hex> [mod] | mouse <dx> <dy> [btn] | media <hex> | status | bt | pair [addr] | unpair <addr|all> |\n"
                    "  scan [secs] | btlog <0|1> | lat [reset] | reboot | rotate [0|180] | usblog | uitest |\n"
                    "  gpio <n> <v> | fill <r> <g> <b> | lcd\n");
         }
@@ -217,12 +256,14 @@ static void console_task(void *arg)
 //   3 taps       "Flash mode?" screen: HOLD 1.5 s = flash mode (ROM download); a tap or 5 s idle cancels
 //   hold 1.5 s   "Forget device" menu (a bar fills while held). In the menu: tap = next entry,
 //                HOLD 1.5 s = do it (forget the device, forget all, or back). See ui.c
+// Generic build without a screen (CONFIG_BTBRIDGE_HEADLESS): no menu; hold 5 s = forget every device.
 // A hold always means "do it" inside a menu/confirm screen; the hold that opens the menu does nothing more.
 // 3 taps + hold is the on-site rescue path: keep it reachable, only make it hard to hit by accident.
 #define TAP_MAX_MS        600
 #define DOUBLE_GAP_MS     350
 #define HOLD_MS           1500   // open the forget menu / select an entry / confirm flash mode
 #define FLASH_CONFIRM_MS  5000   // the "Flash mode?" screen closes after this long without input
+#define FORGET_ALL_MS     5000   // headless build: hold this long = forget all
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -280,19 +321,29 @@ void app_main(void)
             held_ms += 50;
             if (press_in_confirm) confirm_until = now + FLASH_CONFIRM_MS;   // holding counts as activity
             if (!hold_done && held_ms >= HOLD_MS) {
-                hold_done = true;
                 if (press_in_confirm) {                // confirmed: flash mode
+                    hold_done = true;
                     confirm_until = 0;
                     ui_draw_flash_mode();
                     s_lcd_hold = true;
+                    printf("button: flash mode\n");
                     xTaskNotifyGive(s_rescue_task);
                 } else if (press_in_menu) {            // do the highlighted entry
+                    hold_done = true;
                     if (ui_forget_selecting()) ui_forget_select();
+#if CONFIG_BTBRIDGE_HEADLESS
+                } else if (held_ms >= FORGET_ALL_MS) { // no screen for the menu: a long hold forgets all
+                    hold_done = true;
+                    taps = 0;
+                    printf("button: forget all (%d removed)\n", bt_unpair(NULL));
+#else
                 } else {                               // from the normal screens: open the forget menu
+                    hold_done = true;
                     taps = 0;
                     overlay_until = 0;
                     ui_forget_open();
                     tick = 20;
+#endif
                 }
             }
         } else if (held_ms) {                          // just released
@@ -332,7 +383,7 @@ void app_main(void)
 
         // a hold on the normal screens fills a bar towards the forget menu
         bool menu_hold = down && !hold_done && !press_in_menu && !press_in_confirm && held_ms > TAP_MAX_MS;
-        if (menu_hold && !s_lcd_hold) ui_draw_hold(held_ms, TAP_MAX_MS, HOLD_MS);
+        if (menu_hold && !s_lcd_hold) ui_draw_hold(held_ms > HOLD_MS ? HOLD_MS : held_ms, TAP_MAX_MS, HOLD_MS);
 
         // redraw every 100 ms (activity dots, countdowns), every 50 ms while a hold fills its bar;
         // not while the hold bar, flash mode or the "flipped" message owns the screen

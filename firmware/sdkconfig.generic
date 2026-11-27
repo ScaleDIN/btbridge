@@ -1,0 +1,9 @@
+# Generic ESP32-S3 board without a screen (any flash size from 4 MB). Applied on top of
+# sdkconfig.defaults by:  idf.py -B build_generic -D SDKCONFIG=build_generic/sdkconfig
+#                                 -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.generic" build
+CONFIG_BTBRIDGE_HEADLESS=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_generic.csv"
+# Boards differ (none, quad, octal): PSRAM isn't used, so don't touch it.
+CONFIG_SPIRAM=n

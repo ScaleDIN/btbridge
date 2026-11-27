@@ -1,0 +1,6 @@
+# Generic ESP32-S3 board, 4 MB flash or more. Same NVS/PHY layout as partitions.csv, so switching
+# between the two builds keeps the paired devices.
+# Name,     Type, SubType, Offset,   Size
+nvs,        data, nvs,     0x9000,   0x6000
+phy_init,   data, phy,     0xf000,   0x1000
+factory,    app,  factory, 0x10000,  0x300000

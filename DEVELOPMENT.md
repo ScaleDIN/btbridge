@@ -18,9 +18,28 @@ python tools/flash.py monitor        # the USB console
 On Windows with a PlatformIO-installed ESP-IDF, `tools\idf.ps1` sets up the environment (see "Everyday commands").
 For the very first flash, put the dongle in flash mode by holding the button while plugging it in.
 
-Releases: bump `PROJECT_VER` in `firmware/CMakeLists.txt`, build, then `python tools/release.py`. It writes the
-browser installer's files (`docs/manifest.json`, `docs/firmware/`) and a full image in `dist/` for the GitHub
-release.
+**Two variants**, one source:
+- **Pocket-Dongle-S3-0.96** (default): `idf.py -C firmware build` → `firmware/build`. 16 MB layout
+  (`partitions.csv`), LCD on the pins in `board.h`.
+- **Generic ESP32-S3, no screen**: `CONFIG_BTBRIDGE_HEADLESS` (`firmware/main/Kconfig.projbuild`), set by
+  `firmware/sdkconfig.generic`: 4 MB layout (`partitions_generic.csv`, same NVS offset so switching keeps the
+  bonds), no PSRAM, LCD pins left alone (screens are still drawn into RAM, so `shot` works), pairing with
+  IO capability NoInputNoOutput (Just Works), hold 5 s = forget all instead of the on-screen menu.
+  ```
+  idf.py -C firmware -B firmware/build_generic -D SDKCONFIG=build_generic/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.generic" build
+  python tools/flash.py flash firmware/build_generic
+  ```
+  Tried on the Pocket-Dongle (2026-11-28): boots, USB and bonds fine, reconnects, button-free reflash back to the
+  dongle build works. Not yet tried on another board, with Just Works pairing of a keyboard that would otherwise
+  ask for a code, or the crash-loop test.
+
+Releases: bump `PROJECT_VER` in `firmware/CMakeLists.txt`, build both variants, then `python tools/release.py`. It
+writes the browser installer's files (`docs/manifest*.json`, `docs/firmware/<variant>/`) and one full image per
+variant in `dist/` for the GitHub release, and prints the `gh release create` line.
+
+**Diagnostics:** console `diag` prints version/variant, chip and real flash size, uptime, reset reason, USB state +
+`usblog`, Bluetooth status and latency in one block. `docs/console.html` is a Web Serial console (Chrome/Edge) with
+a "Get diagnostics" button; it opens the port at 115200 (never 1200, which means "flash mode").
 
 ## Status
 

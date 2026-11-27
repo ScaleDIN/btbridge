@@ -12,6 +12,7 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
 
 static esp_lcd_panel_io_handle_t s_io;
 static uint16_t *s_fb;   // big-endian RGB565, LCD_W x LCD_H
@@ -45,6 +46,11 @@ bool lcd_get_rotate180(void) { return s_rot180; }
 
 void lcd_init(void)
 {
+#if CONFIG_BTBRIDGE_HEADLESS
+    s_fb = heap_caps_malloc(LCD_W * LCD_H * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);   // no screen: frames
+    lcd_clear(C_BLACK);                                  // are only kept for the console "shot"
+    return;
+#endif
     gpio_config_t out = { .pin_bit_mask = BIT64(PIN_LCD_RST), .mode = GPIO_MODE_OUTPUT };
     gpio_config(&out);
 #if PIN_LCD_BL >= 0
@@ -243,6 +249,7 @@ static void window(int x0, int y0, int x1, int y1)   // inclusive, panel RAM coo
 void lcd_flush(void)
 {
     if (s_shot_want && s_shot) { memcpy(s_shot, s_fb, LCD_W * LCD_H * 2); s_shot_want = false; }
+    if (!s_io) return;                                   // headless build: no panel
     if (s_rot180 != s_rot180_applied) apply_orientation();
     window(LCD_GAP_X, LCD_GAP_Y, LCD_GAP_X + LCD_W - 1, LCD_GAP_Y + LCD_H - 1);
     esp_lcd_panel_io_tx_color(s_io, 0x2C, s_fb, LCD_W * LCD_H * 2);   // RAMWR
@@ -251,6 +258,7 @@ void lcd_flush(void)
 void lcd_fill_raw(uint16_t color)   // whole controller RAM, ignores offsets (diagnostics)
 {
     lcd_clear(color);
+    if (!s_io) return;
     for (int band = 0; band < 3; band++) {          // 162x132 > 160x80 buffer: do it in bands
         window(0, band * 60, 161, band * 60 + 59 > 161 ? 161 : band * 60 + 59);
         esp_lcd_panel_io_tx_color(s_io, 0x2C, s_fb, 162 * 60 * 2 > LCD_W * LCD_H * 2 ? LCD_W * LCD_H * 2 : 162 * 60 * 2);

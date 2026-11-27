@@ -1,13 +1,18 @@
-"""Prepares a release from the current build.
+"""Prepares a release from the current builds of both variants.
 
-    powershell -ExecutionPolicy Bypass -File tools\\idf.ps1 build      (build first)
+Build both first (Windows helper shown; plain idf.py takes the same arguments):
+    powershell -ExecutionPolicy Bypass -File tools\\idf.ps1 build
+    powershell -ExecutionPolicy Bypass -File tools\\idf.ps1 -B firmware\\build_generic -D SDKCONFIG=build_generic/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.generic" build
+then
     python tools/release.py
 
-Reads the version from firmware/CMakeLists.txt (PROJECT_VER) and checks the build is that version, then writes:
-- docs/firmware/{bootloader,partition-table,btbridge}.bin + docs/manifest.json: the browser installer
-  (docs/index.html, served by GitHub Pages). Flashing the three parts keeps the paired devices and settings.
-- dist/btbridge-v<version>.bin: one full image to write at 0x0 with esptool (a fresh install; it also clears
-  the paired devices and settings, because the image covers the settings area with blank flash).
+Variants: the Pocket-Dongle-S3-0.96 with its screen (firmware/build) and any other ESP32-S3 board without a screen
+(firmware/build_generic, CONFIG_BTBRIDGE_HEADLESS, 4 MB layout). Reads the version from firmware/CMakeLists.txt
+(PROJECT_VER), checks each build is that version, then writes:
+- docs/firmware/<variant>/{bootloader,partition-table,btbridge}.bin + docs/manifest[-generic].json: the browser
+  installer (docs/index.html, served by GitHub Pages). Flashing the three parts keeps the paired devices.
+- dist/btbridge[-generic]-v<version>.bin: one full image per variant to write at 0x0 with esptool (a fresh install;
+  it also clears paired devices and settings, because the image covers the settings area with blank flash).
 Needs Python 3 with esptool (5.x).
 """
 import json
@@ -19,12 +24,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FW = ROOT / "firmware"
-BUILD = FW / "build"
-PARTS = [  # (offset, file in the build, name in docs/firmware)
-    (0x0, BUILD / "bootloader" / "bootloader.bin", "bootloader.bin"),
-    (0x8000, BUILD / "partition_table" / "partition-table.bin", "partition-table.bin"),
-    (0x10000, BUILD / "btbridge.bin", "btbridge.bin"),
+VARIANTS = [  # (name, build dir, flash size, manifest, docs folder, image prefix)
+    ("Pocket-Dongle-S3-0.96", FW / "build", "16MB", "manifest.json", "firmware/dongle", "btbridge"),
+    ("generic ESP32-S3", FW / "build_generic", "4MB", "manifest-generic.json", "firmware/generic", "btbridge-generic"),
 ]
+PARTS = [(0x0, "bootloader/bootloader.bin", "bootloader.bin"),
+         (0x8000, "partition_table/partition-table.bin", "partition-table.bin"),
+         (0x10000, "btbridge.bin", "btbridge.bin")]
 
 
 def version():
@@ -34,12 +40,12 @@ def version():
     return m.group(1)
 
 
-def built_version():
+def built_version(build):
     """The version inside the built app (esp_app_desc_t, right after the image and first segment headers), so a
     failed build that left an older binary behind is caught."""
-    app = BUILD / "btbridge.bin"
+    app = build / "btbridge.bin"
     if not app.exists():
-        sys.exit("no build found: run  powershell -ExecutionPolicy Bypass -File tools\\idf.ps1 build  first")
+        sys.exit(f"no build in {build.relative_to(ROOT)}: build it first (see the top of tools/release.py)")
     desc = app.read_bytes()[24 + 8:24 + 8 + 48]
     if int.from_bytes(desc[:4], "little") != 0xABCD5432:
         sys.exit(f"{app} has no app description")
@@ -48,41 +54,42 @@ def built_version():
 
 def main():
     ver = version()
-    if built_version() != ver:
-        sys.exit(f"the build is version {built_version()}, firmware/CMakeLists.txt says {ver}: build again first")
-    for _, src, _ in PARTS:
-        if not src.exists():
-            sys.exit(f"missing {src}: build first")
+    for name, build, *_ in VARIANTS:
+        if built_version(build) != ver:
+            sys.exit(f"{name}: the build is version {built_version(build)}, firmware/CMakeLists.txt says {ver}: "
+                     "build again first (see the top of tools/release.py)")
 
-    out = ROOT / "docs" / "firmware"
-    out.mkdir(parents=True, exist_ok=True)
-    for _, src, name in PARTS:
-        shutil.copy2(src, out / name)
-    manifest = {
-        "name": "BTBridge",
-        "version": ver,
-        "new_install_prompt_erase": True,
-        "builds": [{
-            "chipFamily": "ESP32-S3",
-            "parts": [{"path": f"firmware/{name}", "offset": off} for off, _, name in PARTS],
-        }],
-    }
-    (ROOT / "docs" / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
+    old = ROOT / "docs" / "firmware"
+    for f in old.glob("*.bin"):          # layout before 1.1.0 (one variant, no subfolders)
+        f.unlink()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    full = dist / f"btbridge-v{ver}.bin"
-    args = [sys.executable, "-m", "esptool", "--chip", "esp32s3", "merge-bin", "-o", str(full),
-            "--flash-mode", "dio", "--flash-freq", "80m", "--flash-size", "16MB"]
-    for off, src, _ in PARTS:
-        args += [hex(off), str(src)]
-    subprocess.run(args, check=True, capture_output=True)
-
     print(f"BTBridge {ver}:")
-    print(f"  docs/manifest.json + docs/firmware/ (browser installer; commit these)")
-    print(f"  {full.relative_to(ROOT)} ({full.stat().st_size // 1024} KB, full image for esptool; release asset)")
-    print(f"Release: commit, export, push the public repository, then")
-    print(f"  gh release create v{ver} {full.relative_to(ROOT).as_posix()} --repo ScaleDIN/btbridge --title \"BTBridge {ver}\"")
+    images = []
+    for name, build, size, manifest_name, folder, prefix in VARIANTS:
+        out = ROOT / "docs" / folder
+        out.mkdir(parents=True, exist_ok=True)
+        for _, src, dst in PARTS:
+            shutil.copy2(build / src, out / dst)
+        manifest = {
+            "name": f"BTBridge ({name})",
+            "version": ver,
+            "new_install_prompt_erase": True,
+            "builds": [{"chipFamily": "ESP32-S3",
+                        "parts": [{"path": f"{folder}/{dst}", "offset": off} for off, _, dst in PARTS]}],
+        }
+        (ROOT / "docs" / manifest_name).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+        full = dist / f"{prefix}-v{ver}.bin"
+        args = [sys.executable, "-m", "esptool", "--chip", "esp32s3", "merge-bin", "-o", str(full),
+                "--flash-mode", "dio", "--flash-freq", "80m", "--flash-size", size]
+        for off, src, _ in PARTS:
+            args += [hex(off), str(build / src)]
+        subprocess.run(args, check=True, capture_output=True)
+        images.append(full.relative_to(ROOT).as_posix())
+        print(f"  {name}: docs/{manifest_name} + docs/{folder}/, {images[-1]} ({full.stat().st_size // 1024} KB)")
+    print("Release: commit, export, push the public repository, then")
+    print(f"  gh release create v{ver} {' '.join(images)} --repo ScaleDIN/btbridge --title \"BTBridge {ver}\"")
 
 
 if __name__ == "__main__":

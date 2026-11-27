@@ -2,7 +2,7 @@
 
 **Use Bluetooth keyboards and mice anywhere a USB one works, including the BIOS.**
 
-BTBridge is firmware for a small ESP32-S3 USB dongle with a screen. You pair your Bluetooth LE keyboard and
+BTBridge is firmware for ESP32-S3 boards, made for a small USB dongle with a screen. You pair your Bluetooth LE keyboard and
 mouse with the dongle; the computer only sees an ordinary wired USB keyboard and mouse. That means they work
 in BIOS/UEFI setup, boot menus and on machines where you can't (or don't want to) pair Bluetooth, with no
 drivers or software on the computer.
@@ -25,10 +25,17 @@ drivers or software on the computer.
 
 ## What you need
 
-- **The dongle:** an ESP32-S3 dongle with a 0.96" LCD sold as **"Pocket-Dongle-S3-0.96"**, often listed as
-  "T-Dongle-S3" or "ESP32-S3 dongle 0.96 inch LCD". It has a USB-A plug, a 80x160 colour screen and one
-  button. (LilyGO's own T-Dongle-S3 is wired differently and needs changes to
-  [board.h](firmware/components/board/include/board.h).)
+- **Best: the dongle with a screen.** An ESP32-S3 dongle with a 0.96" LCD sold as **"Pocket-Dongle-S3-0.96"**,
+  often listed as "T-Dongle-S3" or "ESP32-S3 dongle 0.96 inch LCD". It has a USB-A plug, a 80x160 colour
+  screen and one button. The screen shows pairing codes, the paired devices and the menus.
+- **Or any other ESP32-S3 board** with 4 MB of flash or more and a native USB port: dev boards like the
+  ESP32-S3-DevKitC (use the port marked **USB**, not UART), Seeed XIAO ESP32S3, LilyGO's own T-Dongle-S3 and
+  similar. Install the **generic** firmware. Without a screen, keyboards pair without a code, and holding the
+  button for 5 s forgets all devices; the [console](#getting-diagnostic-information) shows what's happening.
+  Only the dongle build has been tried on real hardware so far, and boards with only a UART/serial-chip
+  port won't work (the keyboard needs the ESP32-S3's own USB).
+- Other ESP32 chips can't do this: the S2 has no Bluetooth, the C3/C6 can't be a USB keyboard and the
+  original ESP32 has no USB.
 - **Bluetooth LE devices.** The ESP32-S3 only speaks Bluetooth Low Energy. Most current keyboards and mice
   are LE, but some older or cheaper ones are "Bluetooth Classic" only and will never show up. If a device
   says Bluetooth 4.0 or later and works with an iPad, it's almost certainly LE.
@@ -40,21 +47,22 @@ drivers or software on the computer.
 1. Put the dongle in **flash mode**:
    - **First time:** hold the button while you plug the dongle in, then let go. The screen stays dark.
    - **Updating BTBridge:** tap the button 3 times, then hold it for 1.5 s on the "Flash mode?" screen.
-2. Open **https://scaledin.github.io/btbridge/** in Chrome or Edge, click **Install** and pick the port
-   called *USB JTAG/serial debug unit*.
+   On a dev board, hold BOOT while plugging in (or hold BOOT and press RESET).
+2. Open **https://scaledin.github.io/btbridge/** in Chrome or Edge, click **Install** for your board and
+   pick the port called *USB JTAG/serial debug unit*.
 3. When it's done, unplug the dongle and plug it back in.
 
 Updating this way keeps your paired devices.
 
 ### From the command line
 
-With Python 3: download `btbridge-v<version>.bin` from the
-[latest release](https://github.com/ScaleDIN/btbridge/releases/latest), put the dongle in flash mode (above),
-then:
+With Python 3: download the image from the
+[latest release](https://github.com/ScaleDIN/btbridge/releases/latest) (`btbridge-v<version>.bin` for the
+screen dongle, `btbridge-generic-v<version>.bin` for other boards), put the board in flash mode (above), then:
 
 ```
 python -m pip install esptool
-python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.0.0.bin
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.0.bin
 ```
 
 This writes the complete image, so it also clears paired devices and settings. The dongle restarts into
@@ -72,7 +80,8 @@ reflashes it over USB without touching the button.
 1. Put your keyboard or mouse into pairing mode (usually a long press on a Bluetooth or connect key).
 2. Tap the dongle's button once. It searches for 60 s and connects to the nearest device in pairing mode.
 3. If a 6-digit code appears, **type it on the keyboard and press Enter within 30 seconds**. The bar under the
-   code shows the time left; Bluetooth doesn't allow more.
+   code shows the time left; Bluetooth doesn't allow more. (The generic build has no screen and pairs
+   without a code.)
 
 <p align="center">
   <img src="docs/img/paired.png" width="240" alt="Paired screen">
@@ -88,6 +97,7 @@ Paired devices reconnect by themselves whenever they're switched on or wake up.
 | **2×** | Flip the screen upside down (remembered) |
 | **3×** | "Flash mode?": hold 1.5 s to enter flash mode for an update; a tap cancels |
 | **Hold 1.5 s** | "Forget device" menu |
+| **Hold 5 s** | Generic build (no screen): forget every paired device |
 
 In the **Forget device** menu, tap to move to the next entry and hold 1.5 s to forget the highlighted device,
 forget all of them, or go back. It closes by itself after 15 s.
@@ -117,6 +127,27 @@ no USB. **CAPS** appears while Caps Lock is on.
 | Screen stays dark after an update | Unplug the dongle and plug it back in. |
 | Something went badly wrong | Hold the button while plugging in and install again from the browser. A firmware that keeps crashing also drops into flash mode by itself after three tries. |
 
+### Getting diagnostic information
+
+BTBridge has a text console on its USB connection (a second, serial "port" next to the keyboard and mouse).
+
+- **In the browser:** open the [BTBridge console](https://scaledin.github.io/btbridge/console.html) in Chrome
+  or Edge, click **Connect**, pick the BTBridge port, then **Get diagnostics** and **Copy**.
+- **With any serial terminal** (PuTTY, screen, Arduino's Serial Monitor, `python -m serial.tools.miniterm`):
+  open the BTBridge port at 115200 baud and type `diag`. Don't use 1200 baud: that is the signal that
+  restarts BTBridge into flash mode.
+- **From a checkout of this repository:** `python tools/flash.py monitor`, then type `diag`.
+
+`diag` prints the firmware version and board, the chip, how the computer is using USB (normal or BIOS mode),
+the paired and connected devices with battery and connection timing, and the measured delay. Paste it into an
+[issue](https://github.com/ScaleDIN/btbridge/issues) together with what you did and what happened. It
+includes the Bluetooth addresses of your paired devices; remove them if you prefer.
+
+More commands for digging deeper: `bt` (devices), `scan` (which Bluetooth LE devices are nearby: is yours
+visible at all?), `btlog 1` (every report a device sends, for keys that come out wrong; `btlog 0` stops it),
+`usblog` (what the computer did on USB). When a device connects, the console prints its *report map*, the
+description of what its keys send; include it when one device misbehaves.
+
 ## Limits
 
 - Bluetooth LE only (no Bluetooth Classic devices).
@@ -128,9 +159,8 @@ no USB. **CAPS** appears while Caps Lock is on.
 
 - [DEVELOPMENT.md](DEVELOPMENT.md): how it works, measurements, the USB console, building, and the rules that
   keep the dongle flashable without the button
-- Bug reports and device reports (worked / didn't) are welcome as
-  [issues](https://github.com/ScaleDIN/btbridge/issues). For a device that misbehaves, the report map it
-  prints on the USB console helps a lot.
+- Bug reports and device reports (worked / didn't, which board) are welcome as
+  [issues](https://github.com/ScaleDIN/btbridge/issues); add the [diagnostics](#getting-diagnostic-information).
 
 ## License
 

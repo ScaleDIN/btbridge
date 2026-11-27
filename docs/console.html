@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTBridge console</title>
+<meta name="description" content="Read diagnostics from a BTBridge dongle and talk to its console, from the browser.">
+<link rel="stylesheet" href="style.css">
+<style>
+  #log { height: 380px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; margin: 14px 0 0; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .row input { flex: 1; min-width: 180px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line);
+               background: var(--bg); color: var(--text); font: .95rem ui-monospace, Consolas, monospace; }
+  .btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  #state { color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="./">&larr; Installer</a></p>
+  <h1>BTBridge console</h1>
+  <p class="lead">For troubleshooting: read what the dongle knows and send it commands. Works in Chrome or Edge on
+    a computer; nothing is installed and nothing leaves your computer.</p>
+
+  <div class="card">
+    <h2>Get diagnostics</h2>
+    <ol>
+      <li>Plug in the dongle normally (not in flash mode).</li>
+      <li>Click <strong>Connect</strong> and pick the port named <em>BTBridge console</em> (on some systems just a
+        "USB serial device" or "COM" port).</li>
+      <li>Click <strong>Get diagnostics</strong>, then <strong>Copy</strong>, and paste it into your
+        <a href="https://github.com/ScaleDIN/btbridge/issues/new">issue</a>.</li>
+    </ol>
+    <p class="note">The diagnostics include the Bluetooth addresses of your paired devices. They identify the
+      devices, not you, but remove them first if you prefer.</p>
+    <div class="row" style="margin-top:16px">
+      <button class="btn" id="connect">Connect</button>
+      <button class="btn" id="diag" disabled>Get diagnostics</button>
+      <button class="btn secondary" id="copy" disabled>Copy</button>
+      <button class="btn secondary" id="clear">Clear</button>
+      <span id="state">Not connected</span>
+    </div>
+    <pre id="log"></pre>
+    <div class="row" style="margin-top:10px">
+      <input id="cmd" placeholder="Command, e.g. status, bt, btlog 1, usblog, help" disabled autocomplete="off">
+      <button class="btn secondary" id="send" disabled>Send</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Useful commands</h2>
+    <table>
+      <tr><td><code>diag</code></td><td>Everything below in one block, for a bug report</td></tr>
+      <tr><td><code>status</code></td><td>Version, USB state, Bluetooth summary</td></tr>
+      <tr><td><code>bt</code></td><td>Paired and connected devices, battery, connection timing</td></tr>
+      <tr><td><code>btlog 1</code></td><td>Print every report a device sends (<code>btlog 0</code> to stop). Useful
+        when keys come out wrong.</td></tr>
+      <tr><td><code>scan</code></td><td>List the Bluetooth LE devices nearby for 10 s (is yours visible at all?)</td></tr>
+      <tr><td><code>pair</code></td><td>Start pairing, like one tap on the button</td></tr>
+      <tr><td><code>unpair all</code></td><td>Forget every paired device</td></tr>
+      <tr><td><code>usblog</code></td><td>What the computer did on USB since power-on (BIOS mode, sleep)</td></tr>
+      <tr><td><code>reboot</code></td><td>Restart the dongle</td></tr>
+    </table>
+    <p>When a device connects, the console also prints its report map: the description of what its keys and buttons
+      send. Include it when a device misbehaves.</p>
+  </div>
+
+  <footer><a href="https://github.com/ScaleDIN/btbridge">github.com/ScaleDIN/btbridge</a></footer>
+</main>
+<script>
+  // Never open the port at 1200 baud: that's the signal that reboots BTBridge into flash mode.
+  const BAUD = 115200;
+  const $ = id => document.getElementById(id);
+  const log = $("log");
+  let port = null, writer = null, reader = null;
+
+  function append(text) {
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.textContent += text.replace(/\r/g, "");
+    if (log.textContent.length > 200000) log.textContent = log.textContent.slice(-150000);
+    if (atBottom) log.scrollTop = log.scrollHeight;
+    $("copy").disabled = !log.textContent;
+  }
+  function setConnected(on, msg) {
+    $("state").textContent = msg;
+    $("connect").textContent = on ? "Disconnect" : "Connect";
+    for (const id of ["diag", "send", "cmd"]) $(id).disabled = !on;
+  }
+  async function send(text) {
+    if (!writer) return;
+    append("> " + text + "\n");
+    await writer.write(new TextEncoder().encode(text + "\r\n"));
+  }
+  async function readLoop() {
+    const dec = new TextDecoder();
+    while (port && port.readable) {
+      reader = port.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          append(dec.decode(value, { stream: true }));
+        }
+      } catch (e) { /* device unplugged or port closed */ }
+      finally { reader.releaseLock(); reader = null; }
+      break;
+    }
+    await disconnect("Disconnected");
+  }
+  async function connect() {
+    if (!("serial" in navigator)) {
+      $("state").textContent = "This browser can't open serial ports: use Chrome or Edge on a computer.";
+      return;
+    }
+    try {
+      port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+      await port.open({ baudRate: BAUD });
+      writer = port.writable.getWriter();
+      setConnected(true, "Connected");
+      readLoop();
+    } catch (e) {
+      port = null;
+      setConnected(false, e.name === "NotFoundError" ? "No port picked" : "Couldn't open the port: " + e.message);
+    }
+  }
+  async function disconnect(msg) {
+    const p = port; port = null;
+    try { if (reader) await reader.cancel(); } catch (e) {}
+    try { if (writer) { writer.releaseLock(); writer = null; } } catch (e) {}
+    try { if (p) await p.close(); } catch (e) {}
+    setConnected(false, msg || "Not connected");
+  }
+  $("connect").onclick = () => port ? disconnect() : connect();
+  $("diag").onclick = () => send("diag");
+  $("send").onclick = () => { const c = $("cmd").value.trim(); if (c) { send(c); $("cmd").value = ""; } };
+  $("cmd").addEventListener("keydown", e => { if (e.key === "Enter") $("send").click(); });
+  $("clear").onclick = () => { log.textContent = ""; $("copy").disabled = true; };
+  $("copy").onclick = async () => {
+    await navigator.clipboard.writeText(log.textContent);
+    $("copy").textContent = "Copied";
+    setTimeout(() => $("copy").textContent = "Copy", 1500);
+  };
+</script>
+</body>
+</html>

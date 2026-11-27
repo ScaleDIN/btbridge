@@ -599,6 +599,12 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
+# BTBridge
+#
+# CONFIG_BTBRIDGE_HEADLESS is not set
+# end of BTBridge
+
+#
 # Compiler options
 #
 CONFIG_COMPILER_OPTIMIZATION_DEBUG=y
