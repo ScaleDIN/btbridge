@@ -42,11 +42,19 @@ Releases: bump `PROJECT_VER` in `firmware/CMakeLists.txt`, build both variants, 
 writes the browser installer's files (`docs/manifest*.json`, `docs/firmware/<variant>/`) and one full image per
 variant in `dist/` for the GitHub release, and prints the `gh release create` line.
 
-**Browser tools (docs/):** the installer's "Put in flash mode" opens the chosen port at 1200 baud with Web Serial
-(the same trigger as `tools/flash.py`), then ESP Web Tools flashes over the ROM port. The console page
-(`console.html`) watches the console lines `BT pairing for`, `BT connecting`, `BT PASSKEY`, `BT connected`,
-`BT pairing FAILED`, `BT connect failed`, `BT pairing timed out` to drive its pairing panel: keep those
-messages' wording in `bt_hid.c` (or update the page). `pair code` (`bt_pair_code`) makes one pairing attempt
+**Browser tools (docs/):** `index.html` = ESP Web Tools installer (first install, from the ROM port).
+`console.html` = Web Serial console that also pairs, lists/forgets devices and updates. Its **Update** closes
+the console and reopens the same port at 1200 baud (the flash-mode trigger, as `tools/flash.py`), then shows an
+ESP Web Tools Install button for the running variant; after the replug it reopens the app port by itself
+(`navigator.serial` "connect" event; the ROM port, PID 0x1001, is ignored). The page depends on console text,
+so keep this wording (or update the page):
+- `diag` fenced by `=== BTBridge diagnostics ===` / `=== end ===`, with `firmware <ver> (<board name>)` (variant:
+  "generic" vs "Dongle" in the name) and the `  bonded: <addr> "<name>" keyboard mouse (connected)` and
+  `  connected: "<name>" ... battery <n>%` lines from `bt_print_status`. The page sends `diag` itself and hides
+  those blocks from its log.
+- Pairing panel: `BT pairing for`, `BT connecting`, `BT PASSKEY`, `BT connected`, `BT pairing FAILED`,
+  `BT connect failed`, `BT pairing timed out`, `BT pairing cancelled` (1.1.2; printed for `pair stop` and the
+  button). `BT connected|disconnected|removed|forgot` refresh the device list. `pair code` (`bt_pair_code`) makes one pairing attempt
 announce a display (`ESP_IO_CAP_OUT`) so a keyboard gets a code even in the headless build; the bt task restores
 the default IO capability once the attempt is over.
 

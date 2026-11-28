@@ -96,6 +96,7 @@ static void rescue_task(void *arg)
 //   bt                          Bluetooth state, connected + bonded devices
 //   pair [aa:bb:cc:dd:ee:ff]    pairing mode for 60 s (strongest HID advertiser, or that address)
 //   pair code [addr]            same, but keyboards get a code even on a board without a screen (shown here)
+//   pair stop                   end pairing mode (= tapping the button while pairing)
 //   unpair <addr|all>           forget bonds
 //   scan [secs]                 list BLE advertisers (default 10 s)
 //   btlog <0|1>                 print raw BLE input reports
@@ -203,7 +204,9 @@ static void console_task(void *arg)
             else printf("unpair <aa:bb:cc:dd:ee:ff | all>\n");
         } else if (strncmp(line, "pair", 4) == 0) {
             char addr[24] = "";
-            if (strncmp(line, "pair code", 9) == 0) {   // the code is printed here (BT PASSKEY ...)
+            if (strncmp(line, "pair stop", 9) == 0) {   // = tapping the button while pairing
+                bt_pair_cancel();
+            } else if (strncmp(line, "pair code", 9) == 0) {   // the code is printed here (BT PASSKEY ...)
                 sscanf(line, "pair code %23s", addr);   // optional address (no match leaves "")
                 bt_pair_code(addr, 60);
             } else {
@@ -250,7 +253,7 @@ static void console_task(void *arg)
         } else if (strncmp(line, "lcd", 3) == 0) {
             s_lcd_hold = false; printf("status redraw resumed\n");
         } else {
-            printf("? diag | key <hex> [mod] | mouse <dx> <dy> [btn] | media <hex> | status | bt | pair [code] [addr] | unpair <addr|all> |\n"
+            printf("? diag | key <hex> [mod] | mouse <dx> <dy> [btn] | media <hex> | status | bt | pair [code|stop] [addr] | unpair <addr|all> |\n"
                    "  scan [secs] | btlog <0|1> | lat [reset] | reboot | rotate [0|180] | usblog | uitest |\n"
                    "  gpio <n> <v> | fill <r> <g> <b> | lcd\n");
         }

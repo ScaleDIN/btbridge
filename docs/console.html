@@ -4,16 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BTBridge console</title>
-<meta name="description" content="Read diagnostics from a BTBridge dongle and talk to its console, from the browser.">
+<meta name="description" content="Pair, forget and update a BTBridge dongle and read its diagnostics, from the browser.">
 <link rel="stylesheet" href="style.css">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <style>
-  #log { height: 380px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; margin: 14px 0 0; }
+  #log { height: 320px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; margin: 14px 0 0; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   .row input { flex: 1; min-width: 180px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line);
                background: var(--bg); color: var(--text); font: .95rem ui-monospace, Consolas, monospace; }
   .btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-  .btn:disabled { opacity: .45; cursor: default; }
-  #state { color: var(--muted); font-size: .9rem; }
+  .btn.danger { background: transparent; color: #d9534f; border: 1px solid #d9534f; }
+  .needs { display: none; } body.on .needs { display: block; } body.on .needs-hide { display: none; }
+  #devs td { vertical-align: middle; }
+  #devs td:last-child { text-align: right; width: 1%; }
+  #devs .addr { color: var(--muted); font: .8rem ui-monospace, Consolas, monospace; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); margin-right: 6px; }
+  .dot.on { background: #3aa55d; }
   #pairbox { display: none; margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px;
              text-align: center; }
   #pairbox.show { display: block; }
@@ -26,43 +32,74 @@
   #pairbox .bar div { height: 100%; width: 100%; background: var(--accent); transition: width .25s linear; }
   #pairbox.ok { border-color: #3aa55d; } #pairbox.ok .title { color: #3aa55d; }
   #pairbox.fail { border-color: #d9534f; } #pairbox.fail .title { color: #d9534f; }
+  #upd ol { margin-top: 10px; }
+  #upd li.cur { font-weight: 600; }
+  #upd li.done { color: var(--muted); }
+  .uptodate { color: #3aa55d; } .newer { color: #e8a317; font-weight: 600; }
 </style>
 </head>
 <body>
 <main>
   <p><a href="./">&larr; Installer</a></p>
   <h1>BTBridge console</h1>
-  <p class="lead">Pair devices with the dongle out of sight, read diagnostics and send it commands. Works in Chrome
-    or Edge on a computer; nothing is installed and nothing leaves your computer.</p>
+  <p class="lead">Pair and forget devices, update the firmware and read diagnostics, with the dongle out of sight.
+    Chrome or Edge on a computer; nothing is installed and nothing leaves your computer.</p>
 
   <div class="card">
     <h2>Connect</h2>
-    <p>Plug in the dongle normally (not in flash mode), click <strong>Connect</strong> and pick the port named
-      <em>BTBridge console</em> (on some systems just a "USB serial device" or "COM" port).</p>
-    <ul>
-      <li><strong>Pair:</strong> put the keyboard or mouse in pairing mode, then click <strong>Pair</strong> (same as
-        one tap on the button). If the keyboard wants a code, it appears here in big digits, so the dongle can stay
-        under the desk. On a board without a screen, use <strong>Pair with code</strong> for a keyboard that won't
-        pair otherwise.</li>
-      <li><strong>Diagnostics:</strong> click <strong>Get diagnostics</strong>, then <strong>Copy</strong>, and paste
-        it into your <a href="https://github.com/ScaleDIN/btbridge/issues/new">issue</a>.</li>
-    </ul>
-    <p class="note">The diagnostics include the Bluetooth addresses of your paired devices. They identify the
-      devices, not you, but remove them first if you prefer.</p>
-    <div class="row" style="margin-top:16px">
+    <p class="needs-hide">Plug in the dongle normally (not in flash mode), click <strong>Connect</strong> and pick the
+      port named <em>BTBridge console</em> (on some systems just a "USB serial device" or "COM" port).</p>
+    <div class="row">
       <button class="btn" id="connect">Connect</button>
-      <button class="btn" id="pair" disabled>Pair</button>
-      <button class="btn secondary" id="paircode" disabled>Pair with code</button>
-      <button class="btn" id="diag" disabled>Get diagnostics</button>
-      <button class="btn secondary" id="copy" disabled>Copy</button>
-      <button class="btn secondary" id="clear">Clear</button>
-      <span id="state">Not connected</span>
+      <span id="state" class="muted">Not connected</span>
     </div>
+    <p id="fw" class="muted" style="margin:10px 0 0"></p>
+  </div>
+
+  <div class="card needs">
+    <h2>Paired devices</h2>
+    <table id="devs"><tr><td class="muted">Reading the list…</td></tr></table>
+    <div class="row" style="margin-top:16px">
+      <button class="btn" id="pair">Pair a new device</button>
+      <button class="btn secondary" id="paircode" title="Keyboards get a code to type, shown here">Pair with code</button>
+      <button class="btn secondary" id="pairstop" style="display:none">Stop pairing</button>
+      <button class="btn danger" id="forgetall">Forget all</button>
+    </div>
+    <p class="muted" style="margin:10px 0 0">Put the keyboard or mouse in pairing mode first. If it wants a code, the
+      code appears here in big digits. <strong>Pair with code</strong> is for a keyboard that won't pair otherwise on a
+      board without a screen.</p>
     <div id="pairbox" aria-live="polite">
       <p class="title" id="pairtitle"></p>
       <div class="code" id="paircodeval"></div>
       <p class="hint" id="pairhint"></p>
       <div class="bar" id="pairbar"><div></div></div>
+    </div>
+  </div>
+
+  <div class="card needs" id="upd">
+    <h2>Update the firmware</h2>
+    <p id="updinfo">Your paired devices and settings are kept.</p>
+    <div class="row"><button class="btn" id="update">Update</button></div>
+    <ol id="updsteps" style="display:none">
+      <li id="s1">Flash mode: the dongle restarts in flash mode (its screen goes dark).</li>
+      <li id="s2">Click <strong>Install</strong>, pick the port named <em>USB JTAG/serial debug unit</em> and confirm.
+        If it offers "Erase device", leave it unticked.
+        <div class="row" id="installers" style="margin:10px 0 4px"></div></li>
+      <li id="s3">When it says the installation is done, close that window, <strong>unplug the dongle and plug it
+        back in</strong>. This page reconnects by itself and shows the new version.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Diagnostics and commands</h2>
+    <p>Something not working? Click <strong>Get diagnostics</strong>, then <strong>Copy</strong>, and paste it into
+      an <a href="https://github.com/ScaleDIN/btbridge/issues/new">issue</a>.</p>
+    <p class="note">The diagnostics include the Bluetooth addresses of your paired devices. They identify the
+      devices, not you, but remove them first if you prefer.</p>
+    <div class="row" style="margin-top:16px">
+      <button class="btn" id="diag" disabled>Get diagnostics</button>
+      <button class="btn secondary" id="copy" disabled>Copy</button>
+      <button class="btn secondary" id="clear">Clear</button>
     </div>
     <pre id="log"></pre>
     <div class="row" style="margin-top:10px">
@@ -80,10 +117,9 @@
       <tr><td><code>btlog 1</code></td><td>Print every report a device sends (<code>btlog 0</code> to stop). Useful
         when keys come out wrong.</td></tr>
       <tr><td><code>scan</code></td><td>List the Bluetooth LE devices nearby for 10 s (is yours visible at all?)</td></tr>
-      <tr><td><code>pair</code></td><td>Start pairing, like one tap on the button</td></tr>
-      <tr><td><code>pair code</code></td><td>Start pairing; keyboards get a code even on a board without a screen
-        (the code shows on this page)</td></tr>
-      <tr><td><code>unpair all</code></td><td>Forget every paired device</td></tr>
+      <tr><td><code>pair</code> / <code>pair code</code> / <code>pair stop</code></td><td>Start pairing (with a code),
+        stop pairing</td></tr>
+      <tr><td><code>unpair &lt;address&gt;</code> / <code>unpair all</code></td><td>Forget one / every paired device</td></tr>
       <tr><td><code>usblog</code></td><td>What the computer did on USB since power-on (BIOS mode, sleep)</td></tr>
       <tr><td><code>reboot</code></td><td>Restart the dongle</td></tr>
     </table>
@@ -94,14 +130,110 @@
   <footer><a href="https://github.com/ScaleDIN/btbridge">github.com/ScaleDIN/btbridge</a></footer>
 </main>
 <script>
-  // Never open the port at 1200 baud: that's the signal that reboots BTBridge into flash mode.
-  const BAUD = 115200;
+  // The console runs at 115200. Opening it at 1200 baud is the firmware's signal to restart into the chip's flash
+  // mode: only the Update button does that, on purpose.
+  const BAUD = 115200, ROM_PID = 0x1001;
   const $ = id => document.getElementById(id);
   const log = $("log");
   let port = null, writer = null, reader = null;
+  let keepConnected = false;      // reconnect by itself after a replug (until the user clicks Disconnect)
+  let fw = null;                  // { version, variant: "dongle" | "generic" | null }
+  let fwBeforeUpdate = null, updating = false;
+  const latest = {};              // variant -> newest released version (from the installer manifests)
 
-  // ---- pairing panel: driven by the lines the firmware prints (bt_hid.c) ----
-  let partial = "", timer = null, pairing = false;   // pairing: between "pairing for" and its result
+  // ---- lines from the dongle -------------------------------------------------------------------------------
+  // The page asks for "diag" by itself to learn the version and the device list. Those blocks are fenced by
+  // "=== BTBridge diagnostics ===" / "=== end ===" and kept out of the log, unless the user asked for them.
+  const diagQueue = [];           // one entry per diag sent: true = quiet
+  let inDiag = null, diagDevs = [], diagBatt = {}, diagFw = null, partial = "";
+  const EVENT = /^BT (PASSKEY|pairing for|pairing FAILED|pairing timed|pairing cancelled|connecting|connected|connect failed|disconnected|removed|forgot)/;
+
+  function onLine(line) {
+    let m;
+    if (line.startsWith("=== BTBridge diagnostics ===")) {
+      inDiag = { quiet: diagQueue.length ? diagQueue.shift() : false };
+      diagDevs = []; diagBatt = {}; diagFw = null;
+    }
+    const hide = inDiag && inDiag.quiet && !EVENT.test(line);
+    if (inDiag) {
+      if ((m = line.match(/^firmware (\S+) \((.*?)\)/)))
+        diagFw = { version: m[1], variant: /generic/.test(m[2]) ? "generic" : /Dongle/i.test(m[2]) ? "dongle" : null };
+      else if ((m = line.match(/^  connected: "(.*?)".* battery (\d+)%/))) diagBatt[m[1]] = +m[2];
+      else if ((m = line.match(/^  bonded: (\S+)(?: "(.*?)")?(.*)$/)))
+        diagDevs.push({ addr: m[1], name: m[2] || "", kbd: / keyboard/.test(m[3]), mouse: / mouse/.test(m[3]),
+                        on: /\(connected\)/.test(m[3]) });
+      if (line.startsWith("=== end ===")) {
+        inDiag = null;
+        if (diagFw) setFirmware(diagFw);
+        showDevices(diagDevs, diagBatt);
+      }
+    }
+    pairLine(line);
+    if (/^BT (connected|disconnected|removed|forgot)/.test(line)) refreshSoon();
+    if (!hide) show(line + "\n");
+  }
+  function onText(text) {
+    partial += text.replace(/\r/g, "");
+    const lines = partial.split("\n");
+    partial = lines.pop();
+    lines.forEach(onLine);
+  }
+  function show(text) {
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.textContent += text;
+    if (log.textContent.length > 200000) log.textContent = log.textContent.slice(-150000);
+    if (atBottom) log.scrollTop = log.scrollHeight;
+    $("copy").disabled = !log.textContent;
+  }
+  async function send(text, quiet) {
+    if (!writer) return;
+    if (/^diag\b/.test(text)) diagQueue.push(!!quiet);
+    if (!quiet) show("> " + text + "\n");
+    try { await writer.write(new TextEncoder().encode(text + "\r\n")); } catch (e) {}
+  }
+  let refreshT = null;
+  function refreshSoon(ms) { clearTimeout(refreshT); refreshT = setTimeout(() => send("diag", true), ms || 700); }
+
+  // ---- devices ---------------------------------------------------------------------------------------------
+  function showDevices(devs, batt) {
+    const t = $("devs");
+    t.innerHTML = "";
+    if (!devs.length) {
+      t.innerHTML = '<tr><td class="muted">No devices paired yet.</td></tr>';
+      $("forgetall").disabled = true;
+      return;
+    }
+    $("forgetall").disabled = false;
+    for (const d of devs) {
+      const tr = t.insertRow();
+      const kind = [d.kbd && "keyboard", d.mouse && "mouse"].filter(Boolean).join(" + ");
+      const b = d.on && batt[d.name] !== undefined ? ", battery " + batt[d.name] + "%" : "";
+      const c1 = tr.insertCell(), c2 = tr.insertCell(), c3 = tr.insertCell();
+      c1.innerHTML = '<span class="dot"></span><strong></strong><br><span class="addr"></span>';
+      c1.querySelector(".dot").classList.toggle("on", d.on);
+      c1.querySelector("strong").textContent = d.name || "(no name)";
+      c1.querySelector(".addr").textContent = d.addr;
+      c2.className = "muted";
+      c2.textContent = (kind ? kind + ", " : "") + (d.on ? "connected" + b : "asleep or out of range");
+      const btn = document.createElement("button");
+      btn.className = "btn danger small"; btn.textContent = "Forget";
+      btn.onclick = () => {
+        if (confirm(`Forget "${d.name || d.addr}"? To use it with the dongle again, pair it again.`)) send("unpair " + d.addr);
+      };
+      c3.appendChild(btn);
+    }
+  }
+  $("forgetall").onclick = () => {
+    if (confirm("Forget every paired device? Do this before giving the dongle away. To use them again, pair them again."))
+      send("unpair all");
+  };
+
+  // ---- pairing panel: driven by the lines the firmware prints (bt_hid.c) ----------------------------------
+  let timer = null, pairing = false;   // pairing: between "pairing for" and its result
+  function pairButtons() {
+    $("pairstop").style.display = pairing ? "" : "none";
+    $("pair").disabled = $("paircode").disabled = pairing || !port;
+  }
   function pairShow(cls, title, code, hint, secs) {
     const box = $("pairbox");
     box.className = "show " + (cls || "");
@@ -123,8 +255,10 @@
       };
       tick(); timer = setInterval(tick, 250);
     }
+    pairButtons();
   }
-  function onLine(line) {
+  function pairEnd(cls, title, hint) { pairing = false; pairShow(cls, title, "", hint, 0); }
+  function pairLine(line) {
     let m;
     if ((m = line.match(/^BT pairing for (\d+) s/))) {
       pairing = true;
@@ -134,62 +268,123 @@
     } else if ((m = line.match(/^BT PASSKEY (\d{6})/))) {
       pairShow("", "Pairing code", m[1], "", 30);
     } else if ((m = line.match(/^BT connected \S+ "(.*?)"/)) && pairing) {
-      pairing = false;
-      pairShow("ok", "Paired" + (m[1] ? ": " + m[1] : ""), "", "It reconnects by itself from now on.", 0);
+      pairEnd("ok", "Paired" + (m[1] ? ": " + m[1] : ""), "It reconnects by itself from now on.");
     } else if (/^BT pairing FAILED/.test(line) && pairing) {
-      pairing = false;
       const r = (line.match(/reason 0x([0-9a-f]+)/i) || [])[1];
       const why = { "1": "the code wasn't entered", "3": "wrong code", "4": "wrong code", "5": "the device refused",
                     "6": "the device refused", "8": "timed out", "9": "too many tries", "61": "timed out",
                     "66": "timed out" }[parseInt(r || "0", 16).toString(16)];
-      pairShow("fail", "Not paired" + (why ? ": " + why : ""), "", "Click Pair to try again. If the keyboard asks for a code, have it ready within 30 s.", 0);
+      pairEnd("fail", "Not paired" + (why ? ": " + why : ""), "Try again. If the keyboard asks for a code, have it ready within 30 s.");
     } else if (/^BT connect failed/.test(line) && pairing) {
       pairShow("", "Couldn't connect, still looking…", "", "Keep the device in pairing mode and close by.", 0);
     } else if (/^BT pairing timed out/.test(line) && pairing) {
-      pairing = false;
-      pairShow("fail", "Not paired: no device found", "", "Is it in pairing mode, close by, and Bluetooth LE?", 0);
+      pairEnd("fail", "Not paired: no device found", "Is it in pairing mode, close by, and Bluetooth LE?");
+    } else if (/^BT pairing cancelled/.test(line) && pairing) {
+      pairEnd("", "Pairing stopped", "");
     }
   }
-  function watch(text) {
-    partial += text;
-    const lines = partial.split(/\r?\n/);
-    partial = lines.pop();
-    lines.forEach(onLine);
-  }
+  $("pair").onclick = () => send("pair");
+  $("paircode").onclick = () => send("pair code");
+  $("pairstop").onclick = () => {
+    send("pair stop");
+    pairEnd("", "Pairing stopped", "");   // firmware before 1.1.2 doesn't say so itself
+  };
 
-  function append(text) {
-    watch(text);
-    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-    log.textContent += text.replace(/\r/g, "");
-    if (log.textContent.length > 200000) log.textContent = log.textContent.slice(-150000);
-    if (atBottom) log.scrollTop = log.scrollHeight;
-    $("copy").disabled = !log.textContent;
+  // ---- firmware version and update ------------------------------------------------------------------------
+  const MANIFEST = { dongle: "manifest.json", generic: "manifest-generic.json" };
+  const BOARD = { dongle: "Pocket-Dongle-S3 (screen)", generic: "other ESP32-S3 board (no screen)" };
+  for (const v in MANIFEST)
+    fetch(MANIFEST[v]).then(r => r.json()).then(m => { latest[v] = m.version; if (fw) setFirmware(fw); }).catch(() => {});
+  const newer = (a, b) => {   // is a newer than b?
+    const x = a.split(".").map(Number), y = b.split(".").map(Number);
+    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false;
+  };
+  function setFirmware(f) {
+    fw = f;
+    const l = f.variant && latest[f.variant];
+    let html = `Firmware <strong>${f.version}</strong>` + (f.variant ? `, build for ${BOARD[f.variant]}` : "") + ". ";
+    if (l && newer(l, f.version)) html += `<span class="newer">Version ${l} is available.</span>`;
+    else if (l) html += `<span class="uptodate">Up to date.</span>`;
+    if (updating) {                                // only reached after the replug: the update disconnected us
+      html += ` <span class="uptodate">${fwBeforeUpdate && f.version !== fwBeforeUpdate ?
+               "Updated from " + fwBeforeUpdate : "Reinstalled"}.</span>`;
+      updating = false; $("updsteps").style.display = "none";
+    }
+    $("fw").innerHTML = html;
+    $("update").textContent = l && !newer(l, f.version) ? "Reinstall " + l : "Update" + (l ? " to " + l : "");
   }
+  function installer(variant) {
+    const b = document.createElement("esp-web-install-button");
+    b.setAttribute("manifest", MANIFEST[variant]);
+    b.innerHTML = `<button slot="activate" class="btn">Install${variant && !fw?.variant ? " (" + BOARD[variant] + ")" : ""}</button>` +
+                  '<span slot="unsupported">Use Chrome or Edge on a computer.</span>' +
+                  '<span slot="not-allowed">Open this page over https.</span>';
+    return b;
+  }
+  function step(n) {
+    for (let i = 1; i <= 3; i++) $("s" + i).className = i < n ? "done" : i === n ? "cur" : "";
+  }
+  $("update").onclick = async () => {
+    if (!port) return;
+    const p = port;
+    updating = true; fwBeforeUpdate = fw ? fw.version : null;
+    const box = $("installers"); box.innerHTML = "";
+    if (fw && fw.variant) box.appendChild(installer(fw.variant));
+    else { box.appendChild(installer("dongle")); box.appendChild(installer("generic")); }
+    $("updsteps").style.display = ""; step(1);
+    await disconnect("Putting the dongle in flash mode…", true);
+    try {
+      await p.open({ baudRate: 1200 });            // the flash-mode signal (same as tools/flash.py)
+      await new Promise(r => setTimeout(r, 100));
+      await p.close();
+      step(2);
+      $("state").textContent = "In flash mode: continue with step 2";
+    } catch (e) {
+      updating = false;
+      $("state").textContent = "Couldn't put it in flash mode (" + e.message + "). Tap the button 3 times, then hold it 1.5 s, and go on with step 2.";
+      step(2);
+    }
+  };
+
+  // ---- serial port ----------------------------------------------------------------------------------------
   function setConnected(on, msg) {
     $("state").textContent = msg;
     $("connect").textContent = on ? "Disconnect" : "Connect";
-    for (const id of ["diag", "send", "cmd", "pair", "paircode"]) $(id).disabled = !on;
+    document.body.classList.toggle("on", on || updating);
+    for (const id of ["diag", "send", "cmd", "forgetall", "update"]) $(id).disabled = !on;
+    if (!on) { pairing = false; }
+    pairButtons();
   }
-  async function send(text) {
-    if (!writer) return;
-    append("> " + text + "\n");
-    await writer.write(new TextEncoder().encode(text + "\r\n"));
-  }
-  async function readLoop() {
+  async function readLoop(p) {
     const dec = new TextDecoder();
-    while (port && port.readable) {
-      reader = port.readable.getReader();
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          append(dec.decode(value, { stream: true }));
-        }
-      } catch (e) { /* device unplugged or port closed */ }
-      finally { reader.releaseLock(); reader = null; }
-      break;
+    reader = p.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        onText(dec.decode(value, { stream: true }));
+      }
+    } catch (e) { /* unplugged or closed */ }
+    finally { try { reader.releaseLock(); } catch (e) {} reader = null; }
+    if (port === p) await disconnect(keepConnected ? "Disconnected. Plug the dongle back in: this page reconnects by itself." : "Disconnected");
+  }
+  async function openPort(p, tries) {
+    for (let i = 0; ; i++) {
+      try { await p.open({ baudRate: BAUD }); break; }
+      catch (e) {
+        if (e.name === "InvalidStateError") break;          // already open
+        if (i + 1 >= tries) throw e;
+        await new Promise(r => setTimeout(r, 800));        // Windows sometimes holds a new port for a moment
+      }
     }
-    await disconnect("Disconnected");
+    port = p;
+    writer = p.writable.getWriter();
+    partial = ""; inDiag = null; diagQueue.length = 0;
+    setConnected(true, "Connected");
+    $("pairbox").className = "";
+    readLoop(p);
+    refreshSoon(400);
   }
   async function connect() {
     if (!("serial" in navigator)) {
@@ -197,27 +392,40 @@
       return;
     }
     try {
-      port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
-      await port.open({ baudRate: BAUD });
-      writer = port.writable.getWriter();
-      setConnected(true, "Connected");
-      readLoop();
+      const p = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+      if (p.getInfo().usbProductId === ROM_PID) {
+        $("state").textContent = "That port is the dongle in flash mode. Unplug it and plug it back in normally, then Connect.";
+        return;
+      }
+      keepConnected = true;
+      await openPort(p, 3);
     } catch (e) {
-      port = null;
-      setConnected(false, e.name === "NotFoundError" ? "No port picked" : "Couldn't open the port: " + e.message);
+      setConnected(false, e.name === "NotFoundError" ? "No port picked" : "Couldn't open the port: " + e.message +
+                   " (close any other program using it)");
     }
   }
-  async function disconnect(msg) {
+  async function disconnect(msg, keep) {
     const p = port; port = null;
+    if (!keep) keepConnected = false;
     try { if (reader) await reader.cancel(); } catch (e) {}
     try { if (writer) { writer.releaseLock(); writer = null; } } catch (e) {}
     try { if (p) await p.close(); } catch (e) {}
     setConnected(false, msg || "Not connected");
   }
+  if ("serial" in navigator) {
+    navigator.serial.addEventListener("connect", e => {      // a port this page may use was plugged in
+      const p = e.target;
+      if (port || !keepConnected || p.getInfo().usbProductId === ROM_PID) return;
+      $("state").textContent = "Reconnecting…";
+      setTimeout(() => openPort(p, 6).catch(err => setConnected(false, "Couldn't reopen the port: " + err.message)), 1200);
+    });
+  } else {
+    $("connect").disabled = true;
+    $("state").textContent = "This browser can't open serial ports: use Chrome or Edge on a computer.";
+  }
+
   $("connect").onclick = () => port ? disconnect() : connect();
   $("diag").onclick = () => send("diag");
-  $("pair").onclick = () => send("pair");
-  $("paircode").onclick = () => send("pair code");
   $("send").onclick = () => { const c = $("cmd").value.trim(); if (c) { send(c); $("cmd").value = ""; } };
   $("cmd").addEventListener("keydown", e => { if (e.key === "Enter") $("send").click(); });
   $("clear").onclick = () => { log.textContent = ""; $("copy").disabled = true; };
@@ -226,6 +434,7 @@
     $("copy").textContent = "Copied";
     setTimeout(() => $("copy").textContent = "Copy", 1500);
   };
+  setConnected(false, $("state").textContent);
 </script>
 </body>
 </html>

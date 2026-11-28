@@ -39,3 +39,4 @@ a { color: var(--accent); }
 footer { color: var(--muted); font-size: .9rem; margin-top: 28px; }
 .btn.small { padding: 4px 12px; font-size: .9rem; }
 .btn:disabled { opacity: .45; cursor: default; }
+.muted { color: var(--muted); font-size: .93rem; }

@@ -823,6 +823,7 @@ static void bt_task(void *arg)
                 stop_scan();                             // restart so the duplicate filter forgets old results
                 break;
             case MSG_PAIR_CANCEL:
+                if (s_state == BT_PAIRING) printf("BT pairing cancelled\n");   // the browser console watches for this
                 s_pair_until_us = 0;
                 s_pair_target_set = false;
                 if (s_state == BT_PAIRING) s_state = BT_IDLE;

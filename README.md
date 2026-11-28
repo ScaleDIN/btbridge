@@ -18,7 +18,8 @@ drivers or software on the computer.
 - About 2 ms added delay; devices reconnect in under a second when they wake up
 - Media keys (volume, play/pause, …) and the Caps Lock light on the keyboard work
 - Everything is done with the dongle's single button: pairing, forgetting devices, flipping the screen,
-  firmware updates
+  firmware updates. Or from the [browser console](https://scaledin.github.io/btbridge/console.html), with the
+  dongle out of sight: pair, see and forget devices, update.
 - Battery level of each device on the screen, with a warning when one runs low
 
 **[Install it from your browser →](https://scaledin.github.io/btbridge/)** (Chrome or Edge)
@@ -43,18 +44,27 @@ drivers or software on the computer.
 
 ## Installing
 
-### From the browser (easiest)
+### First install, from the browser (easiest)
 
-1. Put the dongle in **flash mode**:
-   - **First time:** hold the button while you plug the dongle in, then let go. The screen stays dark.
-   - **Updating BTBridge:** on the installer page, click **Put in flash mode** and pick the BTBridge console
-     port; no button needed. Or tap the button 3 times, then hold it for 1.5 s on the "Flash mode?" screen.
-   On a dev board, hold BOOT while plugging in (or hold BOOT and press RESET).
+1. Hold the button while you plug the dongle in, then let go. That's the chip's flash mode; the screen stays
+   dark. (On a dev board, hold BOOT while plugging in, or hold BOOT and press RESET.)
 2. Open **https://scaledin.github.io/btbridge/** in Chrome or Edge, click **Install** for your board and
    pick the port called *USB JTAG/serial debug unit*.
 3. When it's done, unplug the dongle and plug it back in.
 
-Updating this way keeps your paired devices.
+### Updating
+
+Plug the dongle in normally, open the
+**[BTBridge console](https://scaledin.github.io/btbridge/console.html)** in Chrome or Edge, click **Connect**
+(pick the *BTBridge console* port), then **Update**. The page shows the version you have and the newest one,
+puts the dongle in flash mode by itself (no button) and picks the right build for your board. Then:
+
+1. Click **Install** and pick the port called *USB JTAG/serial debug unit*. If it offers "Erase device", leave
+   it unticked.
+2. When it's done, unplug the dongle and plug it back in. The console page reconnects and shows the new version.
+
+Your paired devices and settings are kept. Without the console page: tap the button 3 times, hold it for 1.5 s
+on the "Flash mode?" screen, then continue on the installer page from step 2 of the first install.
 
 ### From the command line
 
@@ -64,7 +74,7 @@ screen dongle, `btbridge-generic-v<version>.bin` for other boards), put the boar
 
 ```
 python -m pip install esptool
-python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.1.bin
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.2.bin
 ```
 
 This writes the complete image, so it also clears paired devices and settings. The dongle restarts into
@@ -87,8 +97,9 @@ reflashes it over USB without touching the button.
 
 **Dongle out of sight, or no screen?** Pair from the
 [browser console](https://scaledin.github.io/btbridge/console.html) instead (Chrome or Edge): click
-**Connect**, then **Pair**. Progress, the pairing code in big digits with its 30 s countdown, and the result
-show on the page. On a board without a screen, **Pair with code** is for a keyboard that refuses to pair
+**Connect**, then **Pair a new device**. Progress, the pairing code in big digits with its 30 s countdown, and
+the result show on the page. The same page lists the paired devices (connected or asleep, battery) with a
+**Forget** button for each, and **Forget all**. On a board without a screen, **Pair with code** is for a keyboard that refuses to pair
 without one: that attempt asks the keyboard for a code, and the page shows it.
 
 <p align="center">
@@ -115,7 +126,8 @@ forget all of them, or go back. It closes by itself after 15 s.
   <img src="docs/img/flashmode.png" width="240" alt="Flash mode confirmation">
 </p>
 
-Before giving the dongle to someone else: hold the button, tap to "Forget all", hold.
+Before giving the dongle to someone else: hold the button, tap to "Forget all", hold (or **Forget all** in
+the browser console).
 
 ### The screen
 
