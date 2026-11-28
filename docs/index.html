@@ -18,7 +18,7 @@
     <h2>Update a dongle that already runs BTBridge</h2>
     <p>Open the <a href="console.html"><strong>BTBridge console</strong></a>, click <strong>Connect</strong>, then
       <strong>Update</strong>. It shows which version you have, picks the right build for your board, keeps your
-      paired devices, and walks you through the rest: one click on Install, then unplug and replug.</p>
+      paired devices, and walks you through the rest: one click on Install, one on Restart. No button, no replugging.</p>
     <p><a class="btn" href="console.html" style="display:inline-block;text-decoration:none">Open the console</a></p>
     <p class="muted" style="margin-top:12px">Without the console: on the board, tap the button 3 times, then hold it
       for 1.5 s (the screen goes dark). Then use the Install button for your board below, from step 2.</p>
@@ -30,7 +30,10 @@
       <li><strong>Hold the board's button while you plug it in</strong>, then let go. That starts the chip's flash
         mode (on dev boards the button is marked BOOT). The dongle's screen stays dark; that is expected.</li>
       <li>Click <strong>Install</strong> for your board and pick the port named <em>USB JTAG/serial debug unit</em>.</li>
-      <li>When it says the installation is done, unplug the board and plug it back in.</li>
+      <li>When it says the installation is done, close that window and click
+        <button class="btn small" id="restart">Restart the board</button>
+        <span id="reststate" class="version"></span><br>
+        (or unplug it and plug it back in).</li>
     </ol>
     <div class="boards">
       <div class="board">
@@ -108,6 +111,19 @@ python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v
     const c = document.getElementById("cmd");
     c.textContent = c.textContent.replace(/btbridge-v[\d.]+\.bin/, "btbridge-v" + m.version + ".bin");
   }).catch(() => {});
+  const rb = document.getElementById("restart"), rs = document.getElementById("reststate");
+  if (!("serial" in navigator)) rb.disabled = true;
+  rb.onclick = async () => {
+    rb.disabled = true; rs.textContent = "Restarting…";
+    try {
+      const { restartFromFlashMode } = await import("./restart.js");
+      await restartFromFlashMode();
+      rs.textContent = "Done: BTBridge is starting.";
+    } catch (e) {
+      rs.textContent = e.message + (e.code === "nosync" ? " Unplug it and plug it back in." : "");
+    }
+    rb.disabled = false;
+  };
 </script>
 </body>
 </html>

@@ -50,7 +50,8 @@ drivers or software on the computer.
    dark. (On a dev board, hold BOOT while plugging in, or hold BOOT and press RESET.)
 2. Open **https://scaledin.github.io/btbridge/** in Chrome or Edge, click **Install** for your board and
    pick the port called *USB JTAG/serial debug unit*.
-3. When it's done, unplug the dongle and plug it back in.
+3. When it's done, close that window and click **Restart the board** (or unplug the dongle and plug it back
+   in).
 
 ### Updating
 
@@ -61,7 +62,8 @@ puts the dongle in flash mode by itself (no button) and picks the right build fo
 
 1. Click **Install** and pick the port called *USB JTAG/serial debug unit*. If it offers "Erase device", leave
    it unticked.
-2. When it's done, unplug the dongle and plug it back in. The console page reconnects and shows the new version.
+2. When it's done, close that window and click **Restart the dongle**. The console page reconnects and shows the
+   new version. (If the restart doesn't work, unplug the dongle and plug it back in.)
 
 Your paired devices and settings are kept. Without the console page: tap the button 3 times, hold it for 1.5 s
 on the "Flash mode?" screen, then continue on the installer page from step 2 of the first install.

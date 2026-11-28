@@ -85,8 +85,11 @@
       <li id="s2">Click <strong>Install</strong>, pick the port named <em>USB JTAG/serial debug unit</em> and confirm.
         If it offers "Erase device", leave it unticked.
         <div class="row" id="installers" style="margin:10px 0 4px"></div></li>
-      <li id="s3">When it says the installation is done, close that window, <strong>unplug the dongle and plug it
-        back in</strong>. This page reconnects by itself and shows the new version.</li>
+      <li id="s3">When it says the installation is done, close that window and click <strong>Restart the
+        dongle</strong>. This page reconnects by itself and shows the new version.
+        <div class="row" style="margin:10px 0 4px"><button class="btn" id="restart">Restart the dongle</button>
+          <span id="reststate" class="muted"></span></div>
+        If that doesn't work: unplug the dongle and plug it back in.</li>
     </ol>
   </div>
 
@@ -322,6 +325,18 @@
                   '<span slot="not-allowed">Open this page over https.</span>';
     return b;
   }
+  $("restart").onclick = async () => {
+    $("restart").disabled = true; step(3);
+    $("reststate").textContent = "Restarting…";
+    try {
+      const { restartFromFlashMode } = await import("./restart.js");
+      await restartFromFlashMode();
+      $("reststate").textContent = "Restarted. Reconnecting…";
+    } catch (e) {
+      $("reststate").textContent = e.message + (e.code === "nosync" ? " Unplug it and plug it back in." : "");
+    }
+    $("restart").disabled = false;
+  };
   function step(n) {
     for (let i = 1; i <= 3; i++) $("s" + i).className = i < n ? "done" : i === n ? "cur" : "";
   }

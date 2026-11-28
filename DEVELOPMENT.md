@@ -45,8 +45,12 @@ variant in `dist/` for the GitHub release, and prints the `gh release create` li
 **Browser tools (docs/):** `index.html` = ESP Web Tools installer (first install, from the ROM port).
 `console.html` = Web Serial console that also pairs, lists/forgets devices and updates. Its **Update** closes
 the console and reopens the same port at 1200 baud (the flash-mode trigger, as `tools/flash.py`), then shows an
-ESP Web Tools Install button for the running variant; after the replug it reopens the app port by itself
-(`navigator.serial` "connect" event; the ROM port, PID 0x1001, is ignored). The page depends on console text,
+ESP Web Tools Install button for the running variant. ESP Web Tools' RTS reset afterwards lands in ROM download
+mode again on this chip, so `docs/restart.js` ("Restart the dongle/board", also on `index.html`) does esptool's
+`--after watchdog-reset` itself over the already-permitted ROM port: SLIP SYNC, then WRITE_REG to
+RTC_CNTL_WDTWPROTECT/WDTCONFIG1/WDTCONFIG0 (0x600080B0/9C/98); the chip resets on the last write and the port
+vanishes. The console then reopens the app port by itself (`navigator.serial` "connect" event; the ROM port, PID
+0x1001, is ignored). The page depends on console text,
 so keep this wording (or update the page):
 - `diag` fenced by `=== BTBridge diagnostics ===` / `=== end ===`, with `firmware <ver> (<board name>)` (variant:
   "generic" vs "Dongle" in the name) and the `  bonded: <addr> "<name>" keyboard mouse (connected)` and
