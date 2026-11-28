@@ -30,12 +30,25 @@ For the very first flash, put the dongle in flash mode by holding the button whi
   python tools/flash.py flash firmware/build_generic
   ```
   Tried on the Pocket-Dongle (2026-11-28): boots, USB and bonds fine, reconnects, button-free reflash back to the
-  dongle build works. Not yet tried on another board, with Just Works pairing of a keyboard that would otherwise
-  ask for a code, or the crash-loop test.
+  dongle build works. **Just Works with a code keyboard verified 2026-11-28:** a Microsoft Designer Keyboard (which
+  asks for a passkey with the dongle build) paired without a code (`BT secured ... auth mode 0x1` = bonded, no MITM)
+  and typed fine; the bond keeps working after switching back to the dongle build. It dropped once ~6 s after the
+  first pairing (reason 0x08, supervision timeout) and came back under a new address (Microsoft keyboards change
+  address when paired again); the stale entry had to be forgotten. Not yet tried on another board, or the
+  crash-loop test. Console `bt` lists bonded devices with their names (from NVS), so `unpair <addr>` can pick the
+  right one without a screen.
 
 Releases: bump `PROJECT_VER` in `firmware/CMakeLists.txt`, build both variants, then `python tools/release.py`. It
 writes the browser installer's files (`docs/manifest*.json`, `docs/firmware/<variant>/`) and one full image per
 variant in `dist/` for the GitHub release, and prints the `gh release create` line.
+
+**Browser tools (docs/):** the installer's "Put in flash mode" opens the chosen port at 1200 baud with Web Serial
+(the same trigger as `tools/flash.py`), then ESP Web Tools flashes over the ROM port. The console page
+(`console.html`) watches the console lines `BT pairing for`, `BT connecting`, `BT PASSKEY`, `BT connected`,
+`BT pairing FAILED`, `BT connect failed`, `BT pairing timed out` to drive its pairing panel: keep those
+messages' wording in `bt_hid.c` (or update the page). `pair code` (`bt_pair_code`) makes one pairing attempt
+announce a display (`ESP_IO_CAP_OUT`) so a keyboard gets a code even in the headless build; the bt task restores
+the default IO capability once the attempt is over.
 
 **Diagnostics:** console `diag` prints version/variant, chip and real flash size, uptime, reset reason, USB state +
 `usblog`, Bluetooth status and latency in one block. `docs/console.html` is a Web Serial console (Chrome/Edge) with
@@ -234,9 +247,9 @@ Ports: app = COM19 (VID 303A PID 4009; was COM18/PID 4001 in stage 0), ROM downl
 4. Test the safety net after big changes:
    `tools\idf.ps1 -B build_crashtest -DBTBRIDGE_CRASH_TEST=1 build` then
    `python tools\flash.py flash build_crashtest` (run both from the repo root; `-B` is relative to the
-   current folder) — board must end up on COM17 by itself; then `python tools\flash.py` restores the normal build.
+   current folder) — board must show up as the ROM download port (PID 1001) by itself; then `python tools\flash.py` restores the normal build.
    Needed after changes to the bootloader, rescue code, USB init or early startup — not for every change.
-   Last run: 2026-11-18 with stage 2 (BT init in startup) — passed.
+   Last run: 2026-11-28 with 1.1.0 (dongle build) — passed.
 
 ## Gotchas found while setting this up
 

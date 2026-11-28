@@ -63,6 +63,7 @@ void bt_get_status(bt_status_t *st);
 // (or only to `addr` when given, "aa:bb:cc:dd:ee:ff").
 void bt_pair(const char *addr, int seconds);
 void bt_pair_cancel(void);
+void bt_pair_code(const char *addr, int seconds);   // same, but keyboards get a code (console) even without a screen
 // Console helpers.
 void bt_scan_list(int seconds);       // print every BLE advertiser seen (HID ones marked)
 int  bt_unpair(const char *addr);     // NULL/"all" = forget every bond; returns bonds removed

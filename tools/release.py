@@ -88,6 +88,12 @@ def main():
         subprocess.run(args, check=True, capture_output=True)
         images.append(full.relative_to(ROOT).as_posix())
         print(f"  {name}: docs/{manifest_name} + docs/{folder}/, {images[-1]} ({full.stat().st_size // 1024} KB)")
+    for doc in (ROOT / "README.md", ROOT / "docs" / "index.html"):   # the esptool example names the current image
+        text = doc.read_text(encoding="utf-8")
+        new = re.sub(r"btbridge-v\d+\.\d+\.\d+\.bin", f"btbridge-v{ver}.bin", text)
+        if new != text:
+            doc.write_text(new, encoding="utf-8", newline="")
+            print(f"  {doc.relative_to(ROOT).as_posix()}: example command now names btbridge-v{ver}.bin")
     print("Release: commit, export, push the public repository, then")
     print(f"  gh release create v{ver} {' '.join(images)} --repo ScaleDIN/btbridge --title \"BTBridge {ver}\"")
 

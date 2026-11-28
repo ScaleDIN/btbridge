@@ -61,6 +61,17 @@ typedef struct {
     char    name[20];
 } adv_t;
 
+static esp_ble_io_cap_t default_iocap(void)
+{
+#if CONFIG_BTBRIDGE_HEADLESS
+    return ESP_IO_CAP_NONE;                        // no screen to show a code: Just Works for everyone
+#else
+    return ESP_IO_CAP_OUT;                         // the LCD shows the code
+#endif
+}
+
+static void set_iocap(esp_ble_io_cap_t c) { esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE, &c, 1); }
+
 enum { MSG_ADV, MSG_PAIR, MSG_PAIR_CANCEL, MSG_LIST, MSG_BONDS_CHANGED, MSG_CLOSED };
 typedef struct { uint8_t type; int arg; adv_t adv; } msg_t;
 
@@ -84,6 +95,10 @@ static volatile int s_n_bonds;
 
 static int64_t s_pair_until_us, s_list_until_us;
 static bool s_pair_target_set;
+// "pair code": this pairing attempt announces a display, so keyboards that insist on a code get one (printed
+// on the console; the browser console shows it big). Only changes anything in the headless build, which
+// otherwise says "no input, no output" (Just Works).
+static bool s_code_mode;
 static uint8_t s_pair_target[6];
 
 static void set_msg(const char *m) { LOCK(); snprintf(s_msg, sizeof s_msg, "%s", m); UNLOCK(); }
@@ -801,8 +816,10 @@ static void bt_task(void *arg)
                 s_best_valid = false;
                 s_pair_attempted = false;
                 make_room_for_pairing();
-                s_pair_until_us = now_us() + (int64_t)m.arg * 1000000;
+                s_pair_until_us = now_us() + (int64_t)(m.arg < 0 ? -m.arg : m.arg) * 1000000;
                 if (s_state != BT_CONNECTING) s_state = BT_PAIRING;
+                s_code_mode = m.arg < 0;                 // negative = "pair code"
+                set_iocap(s_code_mode ? ESP_IO_CAP_OUT : default_iocap());
                 stop_scan();                             // restart so the duplicate filter forgets old results
                 break;
             case MSG_PAIR_CANCEL:
@@ -816,6 +833,10 @@ static void bt_task(void *arg)
             }
         }
         int64_t now = now_us();
+        if (s_code_mode && s_state != BT_PAIRING && s_state != BT_CONNECTING) {   // that attempt is over
+            s_code_mode = false;
+            set_iocap(default_iocap());
+        }
         if (!s_tl.usb && usb_mounted()) mark(&s_tl.usb);
         if (s_state == BT_PAIRING && s_best_valid && now >= s_best_deadline_us) {
             adv_t best = s_best;
@@ -895,11 +916,7 @@ esp_err_t bt_init(void)
     // Security: we can only *display* (LCD), so keyboards get passkey entry (type the code shown),
     // devices without input (mice) fall back to Just Works. Bond so reconnects are automatic.
     esp_ble_auth_req_t auth = ESP_LE_AUTH_REQ_SC_MITM_BOND;
-#if CONFIG_BTBRIDGE_HEADLESS
-    esp_ble_io_cap_t iocap = ESP_IO_CAP_NONE;          // no screen to show a code: Just Works for everyone
-#else
-    esp_ble_io_cap_t iocap = ESP_IO_CAP_OUT;
-#endif
+    esp_ble_io_cap_t iocap = default_iocap();
     uint8_t key_size = 16, keys = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
     esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth, 1);
     esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE, &iocap, 1);
@@ -980,15 +997,22 @@ void bt_get_status(bt_status_t *st)
     UNLOCK();
 }
 
-void bt_pair(const char *addr, int seconds)
+void bt_pair_code(const char *addr, int seconds)
 {
+    bt_pair(addr, -seconds);
+}
+
+void bt_pair(const char *addr, int seconds)       // seconds < 0: with a code (bt_pair_code)
+{
+    bool code = seconds < 0;
+    if (code) seconds = -seconds;
     if (s_state == BT_OFF) { printf("BT is off\n"); return; }
     s_pair_target_set = parse_bda(addr, s_pair_target);
     if (addr && *addr && !s_pair_target_set) { printf("bad address, use aa:bb:cc:dd:ee:ff\n"); return; }
-    msg_t m = { .type = MSG_PAIR, .arg = seconds };
+    msg_t m = { .type = MSG_PAIR, .arg = code ? -seconds : seconds };
     xQueueSend(s_q, &m, 0);
-    printf("BT pairing for %d s: put the keyboard/mouse in pairing mode%s\n", seconds,
-           s_pair_target_set ? " (only the given address)" : "");
+    printf("BT pairing for %d s%s: put the keyboard/mouse in pairing mode%s\n", seconds,
+           code ? " with a code" : "", s_pair_target_set ? " (only the given address)" : "");
     set_msg("pairing mode");
 }
 
@@ -1043,8 +1067,10 @@ void bt_print_status(void)
                s->mouse ? " mouse" : "", s->battery, conn_params_str(s->bda, cp, sizeof cp));
     }
     UNLOCK();
-    for (int i = 0; i < st.n_bonds && i < MAX_BONDS; i++)
-        printf("  bonded: " BDA_FMT "\n", BDA_ARG(s_bonds[i]));
+    for (int i = 0; i < st.n_list; i++)       // names from NVS, so "unpair <addr>" can pick the right one
+        printf("  bonded: " BDA_FMT " \"%s\"%s%s%s\n", BDA_ARG(st.list[i].bda), st.list[i].name,
+               st.list[i].kbd ? " keyboard" : "", st.list[i].mouse ? " mouse" : "",
+               st.list[i].connected ? " (connected)" : "");
     print_timeline();
 }
 

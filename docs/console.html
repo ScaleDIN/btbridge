@@ -14,32 +14,55 @@
   .btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
   .btn:disabled { opacity: .45; cursor: default; }
   #state { color: var(--muted); font-size: .9rem; }
+  #pairbox { display: none; margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px;
+             text-align: center; }
+  #pairbox.show { display: block; }
+  #pairbox .title { font-weight: 600; margin: 0 0 6px; }
+  #pairbox .code { font: 700 3.2rem/1.1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .12em;
+                   color: #e8a317; margin: 6px 0; }
+  #pairbox .hint { color: var(--muted); margin: 0; }
+  #pairbox .bar { height: 8px; border-radius: 4px; background: var(--line); margin: 12px auto 0; max-width: 420px;
+                  overflow: hidden; }
+  #pairbox .bar div { height: 100%; width: 100%; background: var(--accent); transition: width .25s linear; }
+  #pairbox.ok { border-color: #3aa55d; } #pairbox.ok .title { color: #3aa55d; }
+  #pairbox.fail { border-color: #d9534f; } #pairbox.fail .title { color: #d9534f; }
 </style>
 </head>
 <body>
 <main>
   <p><a href="./">&larr; Installer</a></p>
   <h1>BTBridge console</h1>
-  <p class="lead">For troubleshooting: read what the dongle knows and send it commands. Works in Chrome or Edge on
-    a computer; nothing is installed and nothing leaves your computer.</p>
+  <p class="lead">Pair devices with the dongle out of sight, read diagnostics and send it commands. Works in Chrome
+    or Edge on a computer; nothing is installed and nothing leaves your computer.</p>
 
   <div class="card">
-    <h2>Get diagnostics</h2>
-    <ol>
-      <li>Plug in the dongle normally (not in flash mode).</li>
-      <li>Click <strong>Connect</strong> and pick the port named <em>BTBridge console</em> (on some systems just a
-        "USB serial device" or "COM" port).</li>
-      <li>Click <strong>Get diagnostics</strong>, then <strong>Copy</strong>, and paste it into your
-        <a href="https://github.com/ScaleDIN/btbridge/issues/new">issue</a>.</li>
-    </ol>
+    <h2>Connect</h2>
+    <p>Plug in the dongle normally (not in flash mode), click <strong>Connect</strong> and pick the port named
+      <em>BTBridge console</em> (on some systems just a "USB serial device" or "COM" port).</p>
+    <ul>
+      <li><strong>Pair:</strong> put the keyboard or mouse in pairing mode, then click <strong>Pair</strong> (same as
+        one tap on the button). If the keyboard wants a code, it appears here in big digits, so the dongle can stay
+        under the desk. On a board without a screen, use <strong>Pair with code</strong> for a keyboard that won't
+        pair otherwise.</li>
+      <li><strong>Diagnostics:</strong> click <strong>Get diagnostics</strong>, then <strong>Copy</strong>, and paste
+        it into your <a href="https://github.com/ScaleDIN/btbridge/issues/new">issue</a>.</li>
+    </ul>
     <p class="note">The diagnostics include the Bluetooth addresses of your paired devices. They identify the
       devices, not you, but remove them first if you prefer.</p>
     <div class="row" style="margin-top:16px">
       <button class="btn" id="connect">Connect</button>
+      <button class="btn" id="pair" disabled>Pair</button>
+      <button class="btn secondary" id="paircode" disabled>Pair with code</button>
       <button class="btn" id="diag" disabled>Get diagnostics</button>
       <button class="btn secondary" id="copy" disabled>Copy</button>
       <button class="btn secondary" id="clear">Clear</button>
       <span id="state">Not connected</span>
+    </div>
+    <div id="pairbox" aria-live="polite">
+      <p class="title" id="pairtitle"></p>
+      <div class="code" id="paircodeval"></div>
+      <p class="hint" id="pairhint"></p>
+      <div class="bar" id="pairbar"><div></div></div>
     </div>
     <pre id="log"></pre>
     <div class="row" style="margin-top:10px">
@@ -58,6 +81,8 @@
         when keys come out wrong.</td></tr>
       <tr><td><code>scan</code></td><td>List the Bluetooth LE devices nearby for 10 s (is yours visible at all?)</td></tr>
       <tr><td><code>pair</code></td><td>Start pairing, like one tap on the button</td></tr>
+      <tr><td><code>pair code</code></td><td>Start pairing; keyboards get a code even on a board without a screen
+        (the code shows on this page)</td></tr>
       <tr><td><code>unpair all</code></td><td>Forget every paired device</td></tr>
       <tr><td><code>usblog</code></td><td>What the computer did on USB since power-on (BIOS mode, sleep)</td></tr>
       <tr><td><code>reboot</code></td><td>Restart the dongle</td></tr>
@@ -75,7 +100,65 @@
   const log = $("log");
   let port = null, writer = null, reader = null;
 
+  // ---- pairing panel: driven by the lines the firmware prints (bt_hid.c) ----
+  let partial = "", timer = null, pairing = false;   // pairing: between "pairing for" and its result
+  function pairShow(cls, title, code, hint, secs) {
+    const box = $("pairbox");
+    box.className = "show " + (cls || "");
+    $("pairtitle").textContent = title;
+    $("paircodeval").textContent = code || "";
+    $("paircodeval").style.display = code ? "" : "none";
+    $("pairhint").textContent = hint || "";
+    clearInterval(timer);
+    const bar = $("pairbar"), fill = bar.firstElementChild;
+    bar.style.display = secs ? "" : "none";
+    if (secs) {
+      const end = Date.now() + secs * 1000;
+      const tick = () => {
+        const left = Math.max(0, end - Date.now());
+        fill.style.width = (100 * left / (secs * 1000)) + "%";
+        fill.style.background = left < 10000 && code ? "#e8a317" : "";
+        if (code) $("pairhint").textContent = `Type it on the keyboard, then press Enter (${Math.ceil(left / 1000)} s left)`;
+        if (!left) clearInterval(timer);
+      };
+      tick(); timer = setInterval(tick, 250);
+    }
+  }
+  function onLine(line) {
+    let m;
+    if ((m = line.match(/^BT pairing for (\d+) s/))) {
+      pairing = true;
+      pairShow("", "Pairing", "", "Put the keyboard or mouse in pairing mode. The dongle connects to the nearest one.", +m[1]);
+    } else if ((m = line.match(/^BT connecting \S+ "(.*)"/)) && pairing) {
+      pairShow("", "Connecting" + (m[1] ? " to " + m[1] : "") + "…", "", "Keep it close.", 0);
+    } else if ((m = line.match(/^BT PASSKEY (\d{6})/))) {
+      pairShow("", "Pairing code", m[1], "", 30);
+    } else if ((m = line.match(/^BT connected \S+ "(.*?)"/)) && pairing) {
+      pairing = false;
+      pairShow("ok", "Paired" + (m[1] ? ": " + m[1] : ""), "", "It reconnects by itself from now on.", 0);
+    } else if (/^BT pairing FAILED/.test(line) && pairing) {
+      pairing = false;
+      const r = (line.match(/reason 0x([0-9a-f]+)/i) || [])[1];
+      const why = { "1": "the code wasn't entered", "3": "wrong code", "4": "wrong code", "5": "the device refused",
+                    "6": "the device refused", "8": "timed out", "9": "too many tries", "61": "timed out",
+                    "66": "timed out" }[parseInt(r || "0", 16).toString(16)];
+      pairShow("fail", "Not paired" + (why ? ": " + why : ""), "", "Click Pair to try again. If the keyboard asks for a code, have it ready within 30 s.", 0);
+    } else if (/^BT connect failed/.test(line) && pairing) {
+      pairShow("", "Couldn't connect, still looking…", "", "Keep the device in pairing mode and close by.", 0);
+    } else if (/^BT pairing timed out/.test(line) && pairing) {
+      pairing = false;
+      pairShow("fail", "Not paired: no device found", "", "Is it in pairing mode, close by, and Bluetooth LE?", 0);
+    }
+  }
+  function watch(text) {
+    partial += text;
+    const lines = partial.split(/\r?\n/);
+    partial = lines.pop();
+    lines.forEach(onLine);
+  }
+
   function append(text) {
+    watch(text);
     const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
     log.textContent += text.replace(/\r/g, "");
     if (log.textContent.length > 200000) log.textContent = log.textContent.slice(-150000);
@@ -85,7 +168,7 @@
   function setConnected(on, msg) {
     $("state").textContent = msg;
     $("connect").textContent = on ? "Disconnect" : "Connect";
-    for (const id of ["diag", "send", "cmd"]) $(id).disabled = !on;
+    for (const id of ["diag", "send", "cmd", "pair", "paircode"]) $(id).disabled = !on;
   }
   async function send(text) {
     if (!writer) return;
@@ -133,6 +216,8 @@
   }
   $("connect").onclick = () => port ? disconnect() : connect();
   $("diag").onclick = () => send("diag");
+  $("pair").onclick = () => send("pair");
+  $("paircode").onclick = () => send("pair code");
   $("send").onclick = () => { const c = $("cmd").value.trim(); if (c) { send(c); $("cmd").value = ""; } };
   $("cmd").addEventListener("keydown", e => { if (e.key === "Enter") $("send").click(); });
   $("clear").onclick = () => { log.textContent = ""; $("copy").disabled = true; };

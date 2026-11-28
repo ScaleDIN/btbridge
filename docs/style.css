@@ -37,3 +37,5 @@ td { border-top: 1px solid var(--line); padding: 7px 8px 7px 0; vertical-align: 
 td:first-child { white-space: nowrap; padding-right: 14px; }
 a { color: var(--accent); }
 footer { color: var(--muted); font-size: .9rem; margin-top: 28px; }
+.btn.small { padding: 4px 12px; font-size: .9rem; }
+.btn:disabled { opacity: .45; cursor: default; }

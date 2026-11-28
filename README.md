@@ -32,7 +32,8 @@ drivers or software on the computer.
   ESP32-S3-DevKitC (use the port marked **USB**, not UART), Seeed XIAO ESP32S3, LilyGO's own T-Dongle-S3 and
   similar. Install the **generic** firmware. Without a screen, keyboards pair without a code, and holding the
   button for 5 s forgets all devices; the [console](#getting-diagnostic-information) shows what's happening.
-  Only the dongle build has been tried on real hardware so far, and boards with only a UART/serial-chip
+  The generic firmware has so far only run on the dongle itself (where it paired a keyboard that otherwise
+  asks for a code, without one); reports from other boards are welcome. Boards with only a UART/serial-chip
   port won't work (the keyboard needs the ESP32-S3's own USB).
 - Other ESP32 chips can't do this: the S2 has no Bluetooth, the C3/C6 can't be a USB keyboard and the
   original ESP32 has no USB.
@@ -46,7 +47,8 @@ drivers or software on the computer.
 
 1. Put the dongle in **flash mode**:
    - **First time:** hold the button while you plug the dongle in, then let go. The screen stays dark.
-   - **Updating BTBridge:** tap the button 3 times, then hold it for 1.5 s on the "Flash mode?" screen.
+   - **Updating BTBridge:** on the installer page, click **Put in flash mode** and pick the BTBridge console
+     port; no button needed. Or tap the button 3 times, then hold it for 1.5 s on the "Flash mode?" screen.
    On a dev board, hold BOOT while plugging in (or hold BOOT and press RESET).
 2. Open **https://scaledin.github.io/btbridge/** in Chrome or Edge, click **Install** for your board and
    pick the port called *USB JTAG/serial debug unit*.
@@ -62,7 +64,7 @@ screen dongle, `btbridge-generic-v<version>.bin` for other boards), put the boar
 
 ```
 python -m pip install esptool
-python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.0.bin
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.1.bin
 ```
 
 This writes the complete image, so it also clears paired devices and settings. The dongle restarts into
@@ -82,6 +84,12 @@ reflashes it over USB without touching the button.
 3. If a 6-digit code appears, **type it on the keyboard and press Enter within 30 seconds**. The bar under the
    code shows the time left; Bluetooth doesn't allow more. (The generic build has no screen and pairs
    without a code.)
+
+**Dongle out of sight, or no screen?** Pair from the
+[browser console](https://scaledin.github.io/btbridge/console.html) instead (Chrome or Edge): click
+**Connect**, then **Pair**. Progress, the pairing code in big digits with its 30 s countdown, and the result
+show on the page. On a board without a screen, **Pair with code** is for a keyboard that refuses to pair
+without one: that attempt asks the keyboard for a code, and the page shows it.
 
 <p align="center">
   <img src="docs/img/paired.png" width="240" alt="Paired screen">
