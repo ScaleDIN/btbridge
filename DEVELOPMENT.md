@@ -63,7 +63,11 @@ announce a display (`ESP_IO_CAP_OUT`) so a keyboard gets a code even in the head
 the default IO capability once the attempt is over.
 
 **Diagnostics:** console `diag` prints version/variant, chip and real flash size, uptime, reset reason, USB state +
-`usblog`, Bluetooth status and latency in one block. `docs/console.html` is a Web Serial console (Chrome/Edge) with
+`usblog`, the last crash, Bluetooth status and latency in one block. **Crashes:** panic output goes to UART0,
+which isn't wired on the dongle, so `firmware/main/crashlog.c` wraps `esp_panic_handler` and keeps the reason,
+task and backtrace in RTC memory across the panic reset; console `crash` prints it (decode with
+`xtensa-esp32s3-elf-addr2line -pfiaC -e firmware/build/btbridge.elf <addresses>`). It survives panic resets,
+not a power-off or a trip through flash mode. `docs/console.html` is a Web Serial console (Chrome/Edge) with
 a "Get diagnostics" button; it opens the port at 115200 (never 1200, which means "flash mode").
 
 ## Status
@@ -161,6 +165,27 @@ keyboard, three devices at once.
   old entry then stays as "asleep" until you `unpair` it.
 - **Bonds** are kept in NVS; bonded devices reconnect automatically (background scan whenever a bonded
   device isn't connected). Up to 3 devices at once (e.g. keyboard + mouse); their input is merged.
+- **Only a pairing adds a device.** The reconnect scan also connects to directed advertisements and
+  private-address HID devices that match no bond (in case Bluedroid hasn't resolved a bonded device's address
+  yet), so it once bonded a "BluetoothMouse3600" that was reconnecting to its own PC
+  (2026-11-29). Now a reconnect that starts a key exchange is refused (`BT refused <addr>: ...`): it gets no
+  slot, the link is closed once `esp_hidh_dev_open()` has returned (`BT closing refused`), any bond it created
+  is removed afterwards (`BT removing new bond`), and that address is ignored until the next pairing. The
+  refused list (4 addresses) is saved in NVS namespace `btrefused`, so after a reboot the device is ignored
+  without connecting (no bond written and removed on every boot); one write per newly refused device, cleared
+  when pairing starts and by "forget all"; `bt` shows `  refused: <addr> ...` lines. Side effect: a bonded
+  device that lost its keys (reset) is refused too and has to be paired again. Devices that change their
+  private address (RPA) get past the list, but each new address is refused the same way.
+  **Never cut a link while `esp_hidh_dev_open()` runs** (it reads the device, posts OPEN, then still
+  subscribes to the reports). The first version disconnected on the key event: a failed read in IDF's
+  `ble_hidh.c` then freed the device name twice → crash → the mouse retried after every boot → crash loop
+  → rescue flash mode (2026-11-30). Closing from `on_open` instead hung `bt_task` for good (the library waited
+  for an answer to a request that had failed). Removing a bond also drops its link, so close first, then
+  remove. **`firmware/components/esp_hid`** is a patched copy of IDF 5.5.5's component (overrides it; see
+  its README): failed reads return NULL, and failed notify/CCC requests are not waited for. IDF only looks
+  for components when CMake runs, so `firmware/CMakeLists.txt` lists `components/` and
+  `bootloader_components/` as configure inputs: adding or removing a folder there re-runs CMake on the next
+  build by itself (before that, the old IDF copy kept being compiled until a manual `reconfigure`).
 - **Reports:** each device's report map is parsed (`firmware/main/hid_parse.c`) and every input report is
   converted to the boot keyboard/mouse format (report IDs, NKRO bitmaps, 12/16-bit mouse deltas handled;
   more than 6 keys = rollover).
@@ -261,7 +286,7 @@ Ports: app = COM19 (VID 303A PID 4009; was COM18/PID 4001 in stage 0), ROM downl
    `python tools\flash.py flash build_crashtest` (run both from the repo root; `-B` is relative to the
    current folder) — board must show up as the ROM download port (PID 1001) by itself; then `python tools\flash.py` restores the normal build.
    Needed after changes to the bootloader, rescue code, USB init or early startup — not for every change.
-   Last run: 2026-11-28 with 1.1.0 (dongle build) — passed.
+   Last run: 2026-11-30 (1.1.2 + crash recorder, dongle build) — passed.
 
 ## Gotchas found while setting this up
 

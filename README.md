@@ -76,7 +76,7 @@ screen dongle, `btbridge-generic-v<version>.bin` for other boards), put the boar
 
 ```
 python -m pip install esptool
-python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.2.bin
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.3.bin
 ```
 
 This writes the complete image, so it also clears paired devices and settings. The dongle restarts into
@@ -167,7 +167,7 @@ includes the Bluetooth addresses of your paired devices; remove them if you pref
 
 More commands for digging deeper: `bt` (devices), `scan` (which Bluetooth LE devices are nearby: is yours
 visible at all?), `btlog 1` (every report a device sends, for keys that come out wrong; `btlog 0` stops it),
-`usblog` (what the computer did on USB). When a device connects, the console prints its *report map*, the
+`usblog` (what the computer did on USB), `crash` (why the dongle last restarted by itself, if it did). When a device connects, the console prints its *report map*, the
 description of what its keys send; include it when one device misbehaves.
 
 ## Limits

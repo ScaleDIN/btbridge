@@ -24,6 +24,7 @@
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "rescue.h"
+#include "crashlog.h"
 #include "board.h"
 #include "usb_hid.h"
 #include "bt_hid.h"
@@ -108,6 +109,7 @@ static void rescue_task(void *arg)
 //                               uitest confirm|holdbar|flashscreen = still images of the button screens;
 //                               uitest passkey = the pairing-code screen with its 30 s bar
 //   diag                        everything for a bug report: version, chip, USB, Bluetooth, latency
+//   crash                       the last crash since power-on: reason, task, backtrace (addr2line)
 //   usblog                      USB events (mount, suspend, BIOS boot protocol) since power-on
 //   bgscan <0|1>                diagnostics: background reconnect scanning off/on
 //   connupd <addr> <min> <max> <lat> <to>   diagnostics: request connection parameters (1.25 ms / 10 ms units)
@@ -178,6 +180,8 @@ static void console_task(void *arg)
                 s_lcd_hold = true; ui_draw_flash_mode();
             }
             else printf("uitest ok <name> | uitest fail <reason> | uitest lowbat <name> <percent>\n");
+        } else if (strncmp(line, "crash", 5) == 0) {
+            crashlog_print();
         } else if (strncmp(line, "diag", 4) == 0) {   // everything useful for a bug report, in one go
             print_diag();
         } else if (strncmp(line, "usblog", 6) == 0) {
@@ -287,7 +291,8 @@ static void flip_screen(void)
 
 void app_main(void)
 {
-    rescue_init(8000);   // confirm health after 8 s of running without crash/hang
+    rescue_init(8000);
+    crashlog_init();     // keep what the last crash left in RTC memory (console `crash`)   // confirm health after 8 s of running without crash/hang
 #ifdef BTBRIDGE_CRASH_TEST
     vTaskDelay(pdMS_TO_TICKS(300));
     abort();             // every boot crashes; bootloader must fall back to ROM download mode

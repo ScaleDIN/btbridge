@@ -254,6 +254,99 @@ static volatile bool s_connect_is_pairing;
 static bool s_pair_attempted;                 // a connection was tried during this pairing window
 static volatile int s_last_auth_fail = -1;   // SMP failure reason of the current pairing attempt
 
+// ---- no new bonds outside pairing ----------------------------------------------------------------
+// The reconnect rules (on_adv) also connect to devices whose address matches no bond (directed
+// advertisements, private-address HID devices), in case Bluedroid hasn't resolved a bonded device's
+// address yet. A device reconnecting to another computer can match too, and since every connection is
+// encrypted right away, that would pair and bond it without anyone asking. So on a connection that
+// isn't a pairing, a key exchange (= new pairing) marks the device refused: once the HID setup is done
+// the link is closed, a bond it created is removed again, and the address is ignored until the next
+// pairing starts. Never cut the link while esp_hidh_dev_open() is still reading the device: its reads
+// then fail half-way, and (before the patch in components/esp_hid) that crashed the dongle in a loop.
+// The list is saved (NVS "btrefused"), so after a reboot a refused device is ignored right away instead of
+// being connected, paired (a bond written to flash) and refused again every time. One write per newly
+// refused device; cleared when pairing starts and by "forget all".
+#define MAX_REFUSED 4
+typedef struct { uint8_t n, next, bda[MAX_REFUSED][6]; } refused_t;
+static refused_t s_ref;
+static uint8_t s_known[MAX_BONDS][6];         // bonds when the current reconnect started
+static int s_n_known;
+static volatile bool s_refusing;              // the current reconnect tried to pair
+
+static void refused_save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("btrefused", NVS_READWRITE, &h) != ESP_OK) return;
+    if (s_ref.n) nvs_set_blob(h, "list", &s_ref, sizeof s_ref);
+    else nvs_erase_key(h, "list");
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void refused_load(void)
+{
+    nvs_handle_t h;
+    size_t len = sizeof s_ref;
+    memset(&s_ref, 0, sizeof s_ref);
+    if (nvs_open("btrefused", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_blob(h, "list", &s_ref, &len) != ESP_OK || len != sizeof s_ref || s_ref.n > MAX_REFUSED ||
+        s_ref.next >= MAX_REFUSED)
+        memset(&s_ref, 0, sizeof s_ref);
+    nvs_close(h);
+}
+
+static void refused_clear(void)   // pairing on purpose / forget all: refused devices may pair now
+{
+    if (!s_ref.n) return;              // no flash write when there is nothing to clear
+    memset(&s_ref, 0, sizeof s_ref);
+    refused_save();
+}
+
+static bool is_refused(const uint8_t bda[6])
+{
+    for (int i = 0; i < s_ref.n; i++)
+        if (!memcmp(s_ref.bda[i], bda, 6)) return true;
+    return false;
+}
+
+static void refuse(const uint8_t bda[6], const char *why)   // BTC task
+{
+    if (!s_refusing) printf("BT refused " BDA_FMT ": %s; not paired, pair it to use it\n", BDA_ARG(bda), why);
+    s_refusing = true;
+    if (!is_refused(bda)) {
+        memcpy(s_ref.bda[s_ref.next], bda, 6);
+        s_ref.next = (s_ref.next + 1) % MAX_REFUSED;
+        if (s_ref.n < MAX_REFUSED) s_ref.n++;
+        refused_save();
+    }
+    // The link stays up for now: connect_to() closes it once esp_hidh_dev_open() has returned.
+}
+
+static bool reconnecting(void) { return s_state == BT_CONNECTING && !s_connect_is_pairing; }
+
+// After a reconnect attempt: bonds that weren't there when it started. With remove = false only counts them
+// (removing a bond also drops its link, so connect_to() closes the HID device first).
+static int new_bonds(bool remove)   // bt_task, after esp_hidh_dev_open() returned
+{
+    int n = esp_ble_get_bond_device_num(), found = 0;
+    if (n <= 0) return 0;
+    esp_ble_bond_dev_t *list = calloc(n, sizeof *list);
+    if (!list) return 0;
+    esp_ble_get_bond_device_list(&n, list);
+    for (int i = 0; i < n; i++) {
+        bool known = false;
+        for (int j = 0; j < s_n_known; j++) known |= !memcmp(list[i].bd_addr, s_known[j], 6);
+        if (known) continue;
+        found++;
+        if (!remove) continue;
+        printf("BT removing new bond " BDA_FMT "\n", BDA_ARG(list[i].bd_addr));
+        bond_info_erase(list[i].bd_addr);
+        esp_ble_remove_bond_device(list[i].bd_addr);
+    }
+    free(list);
+    return found;
+}
+
 static void set_result(bool ok, const char *name, const char *msg)
 {
     LOCK();
@@ -358,6 +451,8 @@ static void on_open(esp_hidh_dev_t *dev)
 {
     const uint8_t *bda = esp_hidh_dev_bda_get(dev);
     const char *name = esp_hidh_dev_name_get(dev);
+    if (is_refused(bda)) return;   // paired itself on a reconnect: no slot; connect_to() closes it once
+                                   // esp_hidh_dev_open() returns (it still subscribes to reports after this)
     LOCK();
     slot_t *s = slot_of(NULL);
     if (!s) {
@@ -571,6 +666,9 @@ static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p)
             xEventGroupSetBits(s_ev, EV_SCAN_STOPPED);
         }
         break;
+    case ESP_GAP_BLE_KEY_EVT:                  // keys exchanged = a new pairing (bonded devices reuse theirs)
+        if (reconnecting()) refuse(p->ble_security.ble_key.bd_addr, "it started pairing on a reconnect");
+        break;
     case ESP_GAP_BLE_SEC_REQ_EVT:              // peer asks for encryption/pairing
         esp_ble_gap_security_rsp(p->ble_security.ble_req.bd_addr, true);
         break;
@@ -611,6 +709,7 @@ static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p)
             snprintf(m, sizeof m, "pair failed 0x%x", a->fail_reason);
             set_msg(m);
         }
+        if (reconnecting() && s_refusing) set_msg("refused unpaired device");   // bonds: connect_to()
         msg_t m = { .type = MSG_BONDS_CHANGED };
         xQueueSend(s_q, &m, 0);
         break;
@@ -695,6 +794,12 @@ static void connect_to(const adv_t *a)
     LOCK();
     snprintf(s_connecting_name, sizeof s_connecting_name, "%s", a->name[0] ? a->name : "device");
     UNLOCK();
+    if (!pairing) {                                      // what counts as "already bonded" for this reconnect
+        refresh_bonds();
+        s_n_known = s_n_bonds;
+        memcpy(s_known, s_bonds, sizeof s_known);
+    }
+    s_refusing = false;
     s_connect_is_pairing = pairing;
     s_last_auth_fail = -1;
     if (pairing) s_pair_attempted = true;
@@ -711,9 +816,17 @@ static void connect_to(const adv_t *a)
 
     esp_hidh_dev_t *dev = esp_hidh_dev_open((uint8_t *)a->bda, ESP_HID_TRANSPORT_BLE, a->addr_type);   // blocks
     s_passkey_valid = false;
+    if (!pairing && new_bonds(false)) refuse(a->bda, "it bonded on a reconnect");   // backstop for the key event
+    if (s_refusing && dev) {                             // setup is over, so closing is safe now
+        printf("BT closing refused " BDA_FMT "\n", BDA_ARG(a->bda));
+        esp_hidh_dev_close(dev);                         // on_close() frees its slot if on_open() gave it one
+        dev = NULL;                                      // report it as refused below
+    }
+    if (!pairing && new_bonds(true))                     // undo the bond it made (after the close above)
+        vTaskDelay(pdMS_TO_TICKS(200));                  // removal is async: let refresh_bonds() below see it
     if (!dev) {
         printf("BT connect failed " BDA_FMT "\n", BDA_ARG(a->bda));
-        set_msg("connect failed");
+        set_msg(s_refusing ? "refused unpaired device" : "connect failed");
         memcpy(s_fail_bda, a->bda, 6);
         s_fail_until_us = now_us() + 5000000;           // don't hammer a device that refuses
         if (pairing) {
@@ -790,6 +903,7 @@ static void on_adv(const adv_t *a)
     }
     // Reconnect: bonded address (RPAs are resolved by Bluedroid), a directed advertisement to us,
     // or a non-discoverable HID device using a private address while we have bonds.
+    if (is_refused(a->bda)) return;                    // tried to pair on a reconnect (until the next pairing)
     bool rpa = a->addr_type == BLE_ADDR_TYPE_RANDOM && (a->bda[0] & 0xC0) == 0x40;
     if (is_bonded(a->bda) || (s_n_bonds && a->evt_type == ESP_BLE_EVT_CONN_DIR_ADV) ||
         (s_n_bonds && rpa && a->hid && !a->discoverable)) {
@@ -800,6 +914,7 @@ static void on_adv(const adv_t *a)
 
 static void bt_task(void *arg)
 {
+    refused_load();
     refresh_bonds();
     s_state = BT_IDLE;
     mark(&s_tl.bt_ready);
@@ -815,6 +930,7 @@ static void bt_task(void *arg)
             case MSG_PAIR:
                 s_best_valid = false;
                 s_pair_attempted = false;
+                refused_clear();                         // pairing on purpose: refused devices may pair now
                 make_room_for_pairing();
                 s_pair_until_us = now_us() + (int64_t)(m.arg < 0 ? -m.arg : m.arg) * 1000000;
                 if (s_state != BT_CONNECTING) s_state = BT_PAIRING;
@@ -1045,6 +1161,7 @@ int bt_unpair(const char *addr)
         bond_info_erase(s_bonds[i]);
         if (esp_ble_remove_bond_device(s_bonds[i]) == ESP_OK) removed++;   // also disconnects it
     }
+    if (all) refused_clear();                  // "forget all" leaves nothing behind (e.g. before passing it on)
     vTaskDelay(pdMS_TO_TICKS(200));
     msg_t m = { .type = MSG_BONDS_CHANGED };
     xQueueSend(s_q, &m, 0);
@@ -1072,6 +1189,9 @@ void bt_print_status(void)
         printf("  bonded: " BDA_FMT " \"%s\"%s%s%s\n", BDA_ARG(st.list[i].bda), st.list[i].name,
                st.list[i].kbd ? " keyboard" : "", st.list[i].mouse ? " mouse" : "",
                st.list[i].connected ? " (connected)" : "");
+    for (int i = 0; i < s_ref.n; i++)
+        printf("  refused: " BDA_FMT " (paired itself on a reconnect; ignored until the next pairing)\n",
+               BDA_ARG(s_ref.bda[i]));
     print_timeline();
 }
 
