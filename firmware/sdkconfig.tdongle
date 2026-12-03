@@ -1,0 +1,5 @@
+# Genuine LilyGO T-Dongle-S3 (16 MB flash, no PSRAM, screen on LilyGO's pins). Applied on top of
+# sdkconfig.defaults by:  idf.py -B build_tdongle -D SDKCONFIG=build_tdongle/sdkconfig
+#                                 -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.tdongle" build
+CONFIG_BTBRIDGE_TDONGLE=y
+CONFIG_SPIRAM=n

@@ -9,4 +9,13 @@ config BTBRIDGE_HEADLESS
         paired device instead of opening the on-screen menu. The console (and its "shot" command)
         still works. Set by sdkconfig.generic (tools/release.py builds it as firmware/build_generic).
 
+config BTBRIDGE_TDONGLE
+    bool "Genuine LilyGO T-Dongle-S3 (screen on LilyGO's pins)"
+    depends on !BTBRIDGE_HEADLESS
+    default n
+    help
+        Build for the genuine LilyGO T-Dongle-S3: same screen and button as the default
+        Pocket-Dongle-S3-0.96 build, but the LCD sits on GPIO 1-5, the backlight on GPIO38 and the
+        APA102 LED on GPIO 39/40. Set by sdkconfig.tdongle (built as firmware/build_tdongle).
+
 endmenu

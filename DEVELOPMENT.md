@@ -18,7 +18,7 @@ python tools/flash.py monitor        # the USB console
 On Windows with a PlatformIO-installed ESP-IDF, `tools\idf.ps1` sets up the environment (see "Everyday commands").
 For the very first flash, put the dongle in flash mode by holding the button while plugging it in.
 
-**Two variants**, one source:
+**Three variants**, one source:
 - **Pocket-Dongle-S3-0.96** (default): `idf.py -C firmware build` → `firmware/build`. 16 MB layout
   (`partitions.csv`), LCD on the pins in `board.h`.
 - **Generic ESP32-S3, no screen**: `CONFIG_BTBRIDGE_HEADLESS` (`firmware/main/Kconfig.projbuild`), set by
@@ -37,8 +37,21 @@ For the very first flash, put the dongle in flash mode by holding the button whi
   address when paired again); the stale entry had to be forgotten. Not yet tried on another board, or the
   crash-loop test. Console `bt` lists bonded devices with their names (from NVS), so `unpair <addr>` can pick the
   right one without a screen.
+- **Genuine LilyGO T-Dongle-S3**: `CONFIG_BTBRIDGE_TDONGLE`, set by `firmware/sdkconfig.tdongle`. Same 16 MB layout,
+  screen and UI as the default build, on LilyGO's pins (LCD SCLK 5, MOSI 3, CS 4, DC 2, RST 1; backlight GPIO38,
+  on when LOW; APA102 LED on 40/39, kept dark), no PSRAM. `diag` says "LilyGO T-Dongle-S3 build".
+  ```
+  idf.py -C firmware -B firmware/build_tdongle -D SDKCONFIG=build_tdongle/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.tdongle" build
+  python tools/flash.py flash firmware/build_tdongle
+  ```
+  First run 2026-12-03 on a genuine T-Dongle-S3 (factory image in `backup/tdongle/`, read in 64 KB blocks with
+  smaller retries: whole reads drop out at ~0x5F000): boots healthy, USB up, 1200-baud flash mode and watchdog
+  restart work, the screen looks right by eye with the Pocket-Dongle's panel settings (orientation, offset,
+  colours). Not yet: pairing on it, the crash test. In the installer (`manifest-tdongle.json`,
+  `docs/firmware/tdongle/`) and `release.py` (`dist/btbridge-tdongle-v<ver>.bin`) since 2026-12-03, at 1.1.3. A
+  Pocket-Dongle build on a T-Dongle (or the reverse) runs but leaves the screen dark.
 
-Releases: bump `PROJECT_VER` in `firmware/CMakeLists.txt`, build both variants, then `python tools/release.py`. It
+Releases: bump `PROJECT_VER` in `firmware/CMakeLists.txt`, build all three variants, then `python tools/release.py`. It
 writes the browser installer's files (`docs/manifest*.json`, `docs/firmware/<variant>/`) and one full image per
 variant in `dist/` for the GitHub release, and prints the `gh release create` line.
 
@@ -53,7 +66,7 @@ vanishes. The console then reopens the app port by itself (`navigator.serial` "c
 0x1001, is ignored). The page depends on console text,
 so keep this wording (or update the page):
 - `diag` fenced by `=== BTBridge diagnostics ===` / `=== end ===`, with `firmware <ver> (<board name>)` (variant:
-  "generic" vs "Dongle" in the name) and the `  bonded: <addr> "<name>" keyboard mouse (connected)` and
+  "generic", then "LilyGO" (T-Dongle), then "Dongle" in the name) and the `  bonded: <addr> "<name>" keyboard mouse (connected)` and
   `  connected: "<name>" ... battery <n>%` lines from `bt_print_status`. The page sends `diag` itself and hides
   those blocks from its log.
 - Pairing panel: `BT pairing for`, `BT connecting`, `BT PASSKEY`, `BT connected`, `BT pairing FAILED`,

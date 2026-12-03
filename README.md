@@ -29,8 +29,11 @@ drivers or software on the computer.
 - **Best: the dongle with a screen.** An ESP32-S3 dongle with a 0.96" LCD sold as **"Pocket-Dongle-S3-0.96"**,
   often listed as "T-Dongle-S3" or "ESP32-S3 dongle 0.96 inch LCD". It has a USB-A plug, a 80x160 colour
   screen and one button. The screen shows pairing codes, the paired devices and the menus.
+- **Or the genuine LilyGO T-Dongle-S3** (LilyGO name on it): the same screen and menus, but its screen is wired
+  differently, so install the **LilyGO T-Dongle-S3** firmware. Not sure which one you have? With the wrong
+  firmware the screen just stays dark; put it in flash mode again and install the other.
 - **Or any other ESP32-S3 board** with 4 MB of flash or more and a native USB port: dev boards like the
-  ESP32-S3-DevKitC (use the port marked **USB**, not UART), Seeed XIAO ESP32S3, LilyGO's own T-Dongle-S3 and
+  ESP32-S3-DevKitC (use the port marked **USB**, not UART), Seeed XIAO ESP32S3 and
   similar. Install the **generic** firmware. Without a screen, keyboards pair without a code, and holding the
   button for 5 s forgets all devices; the [console](#getting-diagnostic-information) shows what's happening.
   The generic firmware has so far only run on the dongle itself (where it paired a keyboard that otherwise
@@ -72,7 +75,8 @@ on the "Flash mode?" screen, then continue on the installer page from step 2 of 
 
 With Python 3: download the image from the
 [latest release](https://github.com/ScaleDIN/btbridge/releases/latest) (`btbridge-v<version>.bin` for the
-screen dongle, `btbridge-generic-v<version>.bin` for other boards), put the board in flash mode (above), then:
+Pocket-Dongle, `btbridge-tdongle-v<version>.bin` for the LilyGO T-Dongle-S3, `btbridge-generic-v<version>.bin`
+for other boards), put the board in flash mode (above), then:
 
 ```
 python -m pip install esptool

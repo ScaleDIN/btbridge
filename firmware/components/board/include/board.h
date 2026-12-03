@@ -1,11 +1,26 @@
 // "Pocket-Dongle-S3-0.96" (sold as a T-Dongle-S3 look-alike) pin map + tiny LCD helpers.
 // Source of truth: vendor schematic vendor/extracted/ESP32-S3-0.96LCD (1).pdf (rev 4/24/2025),
 // matching the vendor TFT_eSPI User_Setup.h and the shipped firmware (backup/).
-// NOTE: this is NOT the LilyGO T-Dongle-S3 map (LCD 3/5/4/2/1, BL 38, APA102 40/39).
+// The genuine LilyGO T-Dongle-S3 has its own map (CONFIG_BTBRIDGE_TDONGLE, sdkconfig.tdongle): see below.
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include "sdkconfig.h"
 
+#if CONFIG_BTBRIDGE_TDONGLE
+// LilyGO T-Dongle-S3 (genuine), from LilyGO's pin_config.h: same 0.96" ST7735S 80x160 IPS panel,
+// backlight switched by GPIO38 (on when LOW), one APA102 RGB LED, button on GPIO0.
+#define PIN_LCD_SCLK  5
+#define PIN_LCD_MOSI  3
+#define PIN_LCD_CS    4
+#define PIN_LCD_DC    2
+#define PIN_LCD_RST   1
+#define PIN_LCD_BL    38
+#define LCD_BL_ON     0
+#define PIN_LED_DATA  40
+#define PIN_LED_CLK   39
+#define PIN_BUTTON    0
+#else
 #define PIN_LCD_SCLK  10
 #define PIN_LCD_MOSI  11
 #define PIN_LCD_CS    12
@@ -23,6 +38,7 @@
 #define PIN_SD_MISO   16
 #define PIN_SD_CS     47
 // Solder pads (Header 1): GPIO1-9, 40, 41, 42, 43(U0TXD), 44(U0RXD), 45, plus 5V / 3V3 / GND.
+#endif
 
 #define LCD_W 160
 #define LCD_H 80

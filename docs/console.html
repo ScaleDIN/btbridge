@@ -141,7 +141,7 @@
   const log = $("log");
   let port = null, writer = null, reader = null;
   let keepConnected = false;      // reconnect by itself after a replug (until the user clicks Disconnect)
-  let fw = null;                  // { version, variant: "dongle" | "generic" | null }
+  let fw = null;                  // { version, variant: "dongle" | "tdongle" | "generic" | null }
   let fwBeforeUpdate = null, updating = false;
   const latest = {};              // variant -> newest released version (from the installer manifests)
 
@@ -161,7 +161,8 @@
     const hide = inDiag && inDiag.quiet && !EVENT.test(line);
     if (inDiag) {
       if ((m = line.match(/^firmware (\S+) \((.*?)\)/)))
-        diagFw = { version: m[1], variant: /generic/.test(m[2]) ? "generic" : /Dongle/i.test(m[2]) ? "dongle" : null };
+        diagFw = { version: m[1], variant: /generic/.test(m[2]) ? "generic" : /LilyGO/i.test(m[2]) ? "tdongle" :
+                                         /Dongle/i.test(m[2]) ? "dongle" : null };
       else if ((m = line.match(/^  connected: "(.*?)".* battery (\d+)%/))) diagBatt[m[1]] = +m[2];
       else if ((m = line.match(/^  bonded: (\S+)(?: "(.*?)")?(.*)$/)))
         diagDevs.push({ addr: m[1], name: m[2] || "", kbd: / keyboard/.test(m[3]), mouse: / mouse/.test(m[3]),
@@ -295,8 +296,9 @@
   };
 
   // ---- firmware version and update ------------------------------------------------------------------------
-  const MANIFEST = { dongle: "manifest.json", generic: "manifest-generic.json" };
-  const BOARD = { dongle: "Pocket-Dongle-S3 (screen)", generic: "other ESP32-S3 board (no screen)" };
+  const MANIFEST = { dongle: "manifest.json", tdongle: "manifest-tdongle.json", generic: "manifest-generic.json" };
+  const BOARD = { dongle: "Pocket-Dongle-S3 (screen)", tdongle: "LilyGO T-Dongle-S3 (screen)",
+                  generic: "other ESP32-S3 board (no screen)" };
   for (const v in MANIFEST)
     fetch(MANIFEST[v]).then(r => r.json()).then(m => { latest[v] = m.version; if (fw) setFirmware(fw); }).catch(() => {});
   const newer = (a, b) => {   // is a newer than b?
@@ -347,7 +349,7 @@
     updating = true; fwBeforeUpdate = fw ? fw.version : null;
     const box = $("installers"); box.innerHTML = "";
     if (fw && fw.variant) box.appendChild(installer(fw.variant));
-    else { box.appendChild(installer("dongle")); box.appendChild(installer("generic")); }
+    else for (const v in MANIFEST) box.appendChild(installer(v));
     $("updsteps").style.display = ""; step(1);
     await disconnect("Putting the dongle in flash mode…", true);
     try {

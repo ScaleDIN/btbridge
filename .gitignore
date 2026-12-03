@@ -16,3 +16,4 @@ backup/
 # release images (tools/release.py; attached to the GitHub release, not committed)
 /dist/
 firmware/build_generic/
+firmware/build_tdongle/

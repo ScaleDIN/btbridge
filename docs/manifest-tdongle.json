@@ -1,0 +1,24 @@
+{
+  "name": "BTBridge (LilyGO T-Dongle-S3)",
+  "version": "1.1.3",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "firmware/tdongle/bootloader.bin",
+          "offset": 0
+        },
+        {
+          "path": "firmware/tdongle/partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "path": "firmware/tdongle/btbridge.bin",
+          "offset": 65536
+        }
+      ]
+    }
+  ]
+}

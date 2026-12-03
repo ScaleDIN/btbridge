@@ -118,6 +118,8 @@ static void shot_line(const char *line) { printf("%s\n", line); }
 
 #if CONFIG_BTBRIDGE_HEADLESS
 #define BOARD_NAME "generic build, no screen"
+#elif CONFIG_BTBRIDGE_TDONGLE
+#define BOARD_NAME "LilyGO T-Dongle-S3 build"
 #else
 #define BOARD_NAME "Pocket-Dongle-S3 build"
 #endif
@@ -300,6 +302,7 @@ void app_main(void)
     xTaskCreate(rescue_task, "rescue", 2048, NULL, configMAX_PRIORITIES - 2, &s_rescue_task);
     settings_init();     // NVS + saved settings (display orientation) before the first frame
     lcd_init();
+    led_init();          // T-Dongle-S3: keep its APA102 LED dark (no-op on boards without one)
     usb_init(on_baud);
     char ver[40];
     snprintf(ver, sizeof ver, "BTBridge %s", esp_app_get_description()->version);

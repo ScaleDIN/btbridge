@@ -1,17 +1,19 @@
-"""Prepares a release from the current builds of both variants.
+"""Prepares a release from the current builds of all three variants.
 
-Build both first (Windows helper shown; plain idf.py takes the same arguments):
+Build all three first (Windows helper shown; plain idf.py takes the same arguments):
     powershell -ExecutionPolicy Bypass -File tools\\idf.ps1 build
     powershell -ExecutionPolicy Bypass -File tools\\idf.ps1 -B firmware\\build_generic -D SDKCONFIG=build_generic/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.generic" build
+    powershell -ExecutionPolicy Bypass -File tools\\idf.ps1 -B firmware\\build_tdongle -D SDKCONFIG=build_tdongle/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.tdongle" build
 then
     python tools/release.py
 
-Variants: the Pocket-Dongle-S3-0.96 with its screen (firmware/build) and any other ESP32-S3 board without a screen
+Variants: the Pocket-Dongle-S3-0.96 with its screen (firmware/build), the genuine LilyGO T-Dongle-S3 with its screen
+(firmware/build_tdongle, CONFIG_BTBRIDGE_TDONGLE) and any other ESP32-S3 board without a screen
 (firmware/build_generic, CONFIG_BTBRIDGE_HEADLESS, 4 MB layout). Reads the version from firmware/CMakeLists.txt
 (PROJECT_VER), checks each build is that version, then writes:
-- docs/firmware/<variant>/{bootloader,partition-table,btbridge}.bin + docs/manifest[-generic].json: the browser
+- docs/firmware/<variant>/{bootloader,partition-table,btbridge}.bin + docs/manifest[-tdongle|-generic].json: the browser
   installer (docs/index.html, served by GitHub Pages). Flashing the three parts keeps the paired devices.
-- dist/btbridge[-generic]-v<version>.bin: one full image per variant to write at 0x0 with esptool (a fresh install;
+- dist/btbridge[-tdongle|-generic]-v<version>.bin: one full image per variant to write at 0x0 with esptool (a fresh install;
   it also clears paired devices and settings, because the image covers the settings area with blank flash).
 Needs Python 3 with esptool (5.x).
 """
@@ -26,6 +28,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FW = ROOT / "firmware"
 VARIANTS = [  # (name, build dir, flash size, manifest, docs folder, image prefix)
     ("Pocket-Dongle-S3-0.96", FW / "build", "16MB", "manifest.json", "firmware/dongle", "btbridge"),
+    ("LilyGO T-Dongle-S3", FW / "build_tdongle", "16MB", "manifest-tdongle.json", "firmware/tdongle",
+     "btbridge-tdongle"),
     ("generic ESP32-S3", FW / "build_generic", "4MB", "manifest-generic.json", "firmware/generic", "btbridge-generic"),
 ]
 PARTS = [(0x0, "bootloader/bootloader.bin", "bootloader.bin"),
