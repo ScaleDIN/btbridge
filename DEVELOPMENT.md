@@ -47,7 +47,7 @@ For the very first flash, put the dongle in flash mode by holding the button whi
   First run 2026-12-03 on a genuine T-Dongle-S3 (factory image in `backup/tdongle/`, read in 64 KB blocks with
   smaller retries: whole reads drop out at ~0x5F000): boots healthy, USB up, 1200-baud flash mode and watchdog
   restart work, the screen looks right by eye with the Pocket-Dongle's panel settings (orientation, offset,
-  colours). Not yet: pairing on it, the crash test. In the installer (`manifest-tdongle.json`,
+  colours); a keyboard and a mouse paired and work. Not yet: the crash test. In the installer (`manifest-tdongle.json`,
   `docs/firmware/tdongle/`) and `release.py` (`dist/btbridge-tdongle-v<ver>.bin`) since 2026-12-03, at 1.1.3. A
   Pocket-Dongle build on a T-Dongle (or the reverse) runs but leaves the screen dark.
 
