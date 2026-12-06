@@ -7,6 +7,9 @@
     python tools/flash.py monitor    # print the app's CDC console (Ctrl-C to quit)
     python tools/flash.py restore    # write backup/factory_full_16MB.bin back (original firmware)
 
+Only one Espressif board may be plugged in: any ESP32-S3 running its own firmware shows up as 303A:1001 too, so the
+tool refuses when it sees more than one (see one_board).
+
 How it works: the app exposes a TinyUSB CDC port (VID 303A, PID != 1001). Opening it at
 1200 baud makes the app set a flag in RTC memory and reboot; the custom bootloader then hands
 the USB PHY back to USB-Serial-JTAG and enters ROM download mode (VID 303A PID 1001).
@@ -63,8 +66,20 @@ def try_connect(port, window=3.0):
     return None
 
 
+def one_board():
+    """Refuse when more than one Espressif USB device is plugged in. Any ESP32-S3 running its own firmware over
+    its built-in USB port shows up as 303A:1001, the same as this dongle in ROM download mode, so with two boards
+    connected the flash could land on the wrong one (seen 2026-12-06: another project's board was picked first)."""
+    found = [p for p in list_ports.comports() if p.vid == ESPRESSIF_VID]
+    if len(found) > 1:
+        lines = "\n".join(f"  {p.device}  303A:{p.pid:04X}  {p.description}" for p in found)
+        sys.exit("more than one Espressif USB device is connected; unplug all but the BTBridge dongle and try "
+                 "again (the tool can't tell which one it is):\n" + lines)
+
+
 def connect_rom(timeout=60):
     """Return a connected esptool object for the chip in ROM download mode."""
+    one_board()
     t0 = time.time()
     touched_at = 0.0
     while time.time() - t0 < timeout:
