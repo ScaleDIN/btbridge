@@ -6,6 +6,8 @@
     python tools/flash.py reset      # leave ROM download mode -> boot the app
     python tools/flash.py monitor    # print the app's CDC console (Ctrl-C to quit)
     python tools/flash.py restore    # write backup/factory_full_16MB.bin back (original firmware)
+    python tools/flash.py ota [dir]  # 1.2.0+: update over the console while it keeps working (no flash mode;
+                                     # same protocol as the browser console, firmware/main/ota.c)
 
 Only one Espressif board may be plugged in: any ESP32-S3 running its own firmware shows up as 303A:1001 too, so the
 tool refuses when it sees more than one (see one_board).
@@ -168,8 +170,66 @@ def cmd_monitor():
             time.sleep(0.5)
 
 
+def cmd_ota():
+    """Send BUILD/btbridge.bin over the app console into the spare app slot (firmware/main/ota.c)."""
+    import base64, hashlib, re
+    img = (BUILD / "btbridge.bin").read_bytes()
+    _, app = ports()
+    if not app:
+        sys.exit("no BTBridge console port found (is it running the app, 1.2.0 or later?)")
+    with serial.Serial(app, 115200, timeout=0.1) as s:
+        buf = b""
+
+        def reply(timeout=20.0):
+            nonlocal buf
+            t0 = time.time()
+            while time.time() - t0 < timeout:
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    line = line.decode(errors="replace").strip()
+                    if line.startswith("OTA "):
+                        return line
+                    if line:
+                        print(f"\r  dongle: {line}")     # e.g. a Bluetooth event during the transfer
+                buf += s.read(512)
+            sys.exit("no answer from the dongle")
+
+        def send(text):
+            s.write(text.encode() + b"\r\n")
+
+        s.reset_input_buffer()
+        send(f"ota begin {len(img)} {hashlib.sha256(img).hexdigest()}")
+        r = reply()
+        if not r.startswith("OTA ready"):
+            sys.exit(r)
+        chunk = min(int(r.split()[2]), 1536)
+        t0, off, inflight, window = time.time(), 0, 0, 4
+        while off < len(img) or inflight:
+            while off < len(img) and inflight < window:
+                send(f"ota data {off} {base64.b64encode(img[off:off + chunk]).decode()}")
+                off += min(chunk, len(img) - off)
+                inflight += 1
+            r = reply()
+            inflight -= 1
+            m = re.match(r"OTA ok (\d+)", r)
+            if not m:
+                send("ota abort")
+                sys.exit(r)
+            print(f"\r{int(m.group(1)) * 100 // len(img)}%", end="", flush=True)
+        dt = time.time() - t0
+        print(f"\r{len(img) // 1024} KB in {dt:.1f} s ({len(img) / 1024 / dt:.0f} KB/s)")
+        send("ota end")
+        r = reply(60)
+        print(r)
+        if not r.startswith("OTA done"):
+            sys.exit(1)
+    time.sleep(2)
+    app = wait_app()
+    print(f"app is up on {app}" if app else "app port did not come back yet")
+
+
 def main():
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "flash"
+    cmd =sys.argv[1] if len(sys.argv) > 1 else "flash"
     if cmd == "flash":
         cmd_flash()
     elif cmd == "dl":
@@ -187,6 +247,8 @@ def main():
             pass
     elif cmd == "restore":
         cmd_restore()
+    elif cmd == "ota":
+        cmd_ota()
     else:
         sys.exit(__doc__)
 

@@ -1,6 +1,6 @@
 {
   "name": "BTBridge (Pocket-Dongle-S3-0.96)",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "new_install_prompt_erase": true,
   "builds": [
     {
@@ -15,8 +15,12 @@
           "offset": 32768
         },
         {
-          "path": "firmware/dongle/btbridge.bin",
+          "path": "firmware/dongle/ota_data_initial.bin",
           "offset": 65536
+        },
+        {
+          "path": "firmware/dongle/btbridge.bin",
+          "offset": 131072
         }
       ]
     }

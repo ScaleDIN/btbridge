@@ -18,7 +18,9 @@
     <h2>Update a dongle that already runs BTBridge</h2>
     <p>Open the <a href="console.html"><strong>BTBridge console</strong></a>, click <strong>Connect</strong>, then
       <strong>Update</strong>. It shows which version you have, picks the right build for your board, keeps your
-      paired devices, and walks you through the rest: one click on Install, one on Restart. No button, no replugging.</p>
+      paired devices and sends the update while the dongle keeps working (firmware 1.2.0 and later). No button, no
+      replugging. Updating from 1.1.x goes through flash mode once: keyboards and mice on the dongle stop working
+      until it's done, so have another mouse or keyboard ready for two clicks.</p>
     <p><a class="btn" href="console.html" style="display:inline-block;text-decoration:none">Open the console</a></p>
     <p class="muted" style="margin-top:12px">Without the console: on the board, tap the button 3 times, then hold it
       for 1.5 s (the screen goes dark). Then use the Install button for your board below, from step 2.</p>
@@ -109,7 +111,7 @@
       (<code>btbridge-v&lt;version&gt;.bin</code> for the Pocket-Dongle, <code>btbridge-tdongle-v&lt;version&gt;.bin</code>
       for the LilyGO T-Dongle-S3, <code>btbridge-generic-v&lt;version&gt;.bin</code> for other boards), put the board in flash mode and run:</p>
 <pre><code id="cmd">python -m pip install esptool
-python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.4.bin</code></pre>
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.2.0.bin</code></pre>
     <p>This writes a complete image, so it also clears paired devices and settings. The board restarts into
       BTBridge by itself.</p>
   </div>

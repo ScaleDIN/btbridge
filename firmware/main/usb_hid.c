@@ -1,6 +1,7 @@
 #include "usb_hid.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/stream_buffer.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "tusb_console.h"
@@ -171,6 +172,29 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     }
 }
 
+// ---- Console input ----------------------------------------------------------------------
+// Received bytes are taken out of TinyUSB only here, in TinyUSB's own task. Reading the CDC FIFO from another
+// task (stdin did) can start the next OUT transfer into the endpoint buffer while TinyUSB is still copying the
+// last packet out of it: harmless for typing, but it corrupted a streamed firmware update (1.2.0 development).
+// The update's window (4 lines in flight, firmware/main/ota.c) stays far below this buffer; if it ever fills,
+// the rest is dropped (the console then sees a broken line) rather than stalling USB.
+#define CONSOLE_RX_BUF 16384
+static StreamBufferHandle_t s_rx;
+
+static void rx_cb(int itf, cdcacm_event_t *event)
+{
+    uint8_t buf[64];
+    size_t n = 0;
+    while (tinyusb_cdcacm_read(itf, buf, sizeof buf, &n) == ESP_OK && n) {
+        if (s_rx) xStreamBufferSend(s_rx, buf, n, 0);
+    }
+}
+
+size_t usb_console_read(void *buf, size_t max, uint32_t wait_ms)
+{
+    return s_rx ? xStreamBufferReceive(s_rx, buf, max, pdMS_TO_TICKS(wait_ms)) : 0;
+}
+
 static void line_coding_cb(int itf, cdcacm_event_t *event)
 {
     if (s_on_baud) s_on_baud(event->line_coding_changed_data.p_line_coding->bit_rate);
@@ -180,6 +204,7 @@ static void line_coding_cb(int itf, cdcacm_event_t *event)
 void usb_init(usb_baud_cb_t on_baud)
 {
     s_on_baud = on_baud;
+    s_rx = xStreamBufferCreate(CONSOLE_RX_BUF, 1);
     const tinyusb_config_t cfg = {
         .device_descriptor = NULL,                 // Kconfig default (Espressif VID, IAD class)
         .string_descriptor = s_strings,
@@ -192,10 +217,11 @@ void usb_init(usb_baud_cb_t on_baud)
         .usb_dev = TINYUSB_USBDEV_0,
         .cdc_port = TINYUSB_CDC_ACM_0,
         .rx_unread_buf_sz = 64,
+        .callback_rx = rx_cb,
         .callback_line_coding_changed = line_coding_cb,
     };
     ESP_ERROR_CHECK(tusb_cdc_acm_init(&acm));
-    esp_tusb_init_console(TINYUSB_CDC_ACM_0);   // stdout/stderr/stdin -> CDC
+    esp_tusb_init_console(TINYUSB_CDC_ACM_0);   // stdout/stderr -> CDC (input: usb_console_read)
 }
 
 bool usb_mounted(void)   { return tud_mounted(); }

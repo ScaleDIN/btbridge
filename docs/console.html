@@ -36,6 +36,10 @@
   #upd li.cur { font-weight: 600; }
   #upd li.done { color: var(--muted); }
   .uptodate { color: #3aa55d; } .newer { color: #e8a317; font-weight: 600; }
+  #otabox { display: none; margin-top: 14px; } #otabox.show { display: block; }
+  #otabox p { margin: 0 0 8px; } #otabox.fail p { color: #d9534f; } #otabox.ok p { color: #3aa55d; }
+  #otabox .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; max-width: 420px; }
+  #otabox .bar div { height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
 </style>
 </head>
 <body>
@@ -91,6 +95,10 @@
           <span id="reststate" class="muted"></span></div>
         If that doesn't work: unplug the dongle and plug it back in.</li>
     </ol>
+    <div id="otabox" aria-live="polite">
+      <p id="otamsg"></p>
+      <div class="bar"><div id="otafill"></div></div>
+    </div>
   </div>
 
   <div class="card">
@@ -149,27 +157,34 @@
   // The page asks for "diag" by itself to learn the version and the device list. Those blocks are fenced by
   // "=== BTBridge diagnostics ===" / "=== end ===" and kept out of the log, unless the user asked for them.
   const diagQueue = [];           // one entry per diag sent: true = quiet
-  let inDiag = null, diagDevs = [], diagBatt = {}, diagFw = null, partial = "";
+  let inDiag = null, diagDevs = [], diagBatt = {}, diagFw = null, diagOta = null, partial = "";
   const EVENT = /^BT (PASSKEY|pairing for|pairing FAILED|pairing timed|pairing cancelled|connecting|connected|connect failed|disconnected|removed|forgot)/;
 
   function onLine(line) {
     let m;
+    if (/^OTA /.test(line) && otaAcks.length) {     // an answer to the update running from this page
+      otaAcks.shift()(line);
+      if (/^OTA ok/.test(line)) return;              // one per data line: the progress bar shows them
+    }
     if (line.startsWith("=== BTBridge diagnostics ===")) {
       inDiag = { quiet: diagQueue.length ? diagQueue.shift() : false };
-      diagDevs = []; diagBatt = {}; diagFw = null;
+      diagDevs = []; diagBatt = {}; diagFw = null; diagOta = null;
     }
     const hide = inDiag && inDiag.quiet && !EVENT.test(line);
     if (inDiag) {
       if ((m = line.match(/^firmware (\S+) \((.*?)\)/)))
         diagFw = { version: m[1], variant: /generic/.test(m[2]) ? "generic" : /LilyGO/i.test(m[2]) ? "tdongle" :
                                          /Dongle/i.test(m[2]) ? "dongle" : null };
+      // 1.2.0 and later: "ota: running ota_0, spare ota_1 (6144 KB)[, last update in ota_1 was undone]"
+      else if ((m = line.match(/^ota: (.*)$/)))
+        diagOta = { spare: /^running \S+, spare/.test(m[1]), undone: / was undone/.test(m[1]) };
       else if ((m = line.match(/^  connected: "(.*?)".* battery (\d+)%/))) diagBatt[m[1]] = +m[2];
       else if ((m = line.match(/^  bonded: (\S+)(?: "(.*?)")?(.*)$/)))
         diagDevs.push({ addr: m[1], name: m[2] || "", kbd: / keyboard/.test(m[3]), mouse: / mouse/.test(m[3]),
                         on: /\(connected\)/.test(m[3]) });
       if (line.startsWith("=== end ===")) {
         inDiag = null;
-        if (diagFw) setFirmware(diagFw);
+        if (diagFw) setFirmware({ ...diagFw, ota: diagOta });
         showDevices(diagDevs, diagBatt);
       }
     }
@@ -197,7 +212,7 @@
     try { await writer.write(new TextEncoder().encode(text + "\r\n")); } catch (e) {}
   }
   let refreshT = null;
-  function refreshSoon(ms) { clearTimeout(refreshT); refreshT = setTimeout(() => send("diag", true), ms || 700); }
+  function refreshSoon(ms) { clearTimeout(refreshT); refreshT = setTimeout(() => otaRunning ? refreshSoon(2000) : send("diag", true), ms || 700); }
 
   // ---- devices ---------------------------------------------------------------------------------------------
   function showDevices(devs, batt) {
@@ -317,12 +332,109 @@
     if (l && newer(l, f.version)) html += `<span class="newer">Version ${l} is available.</span>`;
     else if (l) html += `<span class="uptodate">Up to date.</span>`;
     if (updating) {                                // only reached after the replug: the update disconnected us
-      html += ` <span class="uptodate">${fwBeforeUpdate && f.version !== fwBeforeUpdate ?
-               "Updated from " + fwBeforeUpdate : "Reinstalled"}.</span>`;
+      if (f.ota && f.ota.undone && f.version === fwBeforeUpdate) {
+        html += ' <span class="newer">The new firmware didn\'t start, so the dongle went back to this one. ' +
+                'Please report it (Get diagnostics below).</span>';
+        otaShow("fail", "The new firmware didn't start; the dongle went back to " + f.version + ".", 0);
+      } else {
+        html += ` <span class="uptodate">${fwBeforeUpdate && f.version !== fwBeforeUpdate ?
+                 "Updated from " + fwBeforeUpdate : "Reinstalled"}.</span>`;
+        if ($("otabox").classList.contains("show")) otaShow("ok", "Done: firmware " + f.version + ".", 1);
+      }
       updating = false; $("updsteps").style.display = "none";
     }
     $("fw").innerHTML = html;
     $("update").textContent = l && !newer(l, f.version) ? "Reinstall " + l : "Update" + (l ? " to " + l : "");
+    $("updinfo").textContent = "Your paired devices and settings are kept. " + (f.ota && f.ota.spare ?
+      "Keyboards and mice keep working while the update is sent; only the restart at the end takes a few seconds." :
+      "This dongle's firmware is older than 1.2.0, so this one update goes through flash mode: keyboards and mice " +
+      "connected through the dongle stop working until it's done, and steps 2 and 3 need a click. Have another " +
+      "mouse or keyboard ready (a laptop's own works). Updates after this one don't need flash mode.");
+  }
+
+  // ---- update while the dongle keeps working (firmware 1.2.0 and later, protocol in firmware/main/ota.c) ----
+  // The image goes over the console into the dongle's spare app slot; Bluetooth and USB keep running until the
+  // final restart. If the new firmware doesn't start properly, the dongle goes back to the old one by itself.
+  const otaAcks = [];             // resolvers for the dongle's "OTA ..." answers, in order
+  let otaRunning = false;
+  function otaShow(cls, msg, frac) {
+    $("otabox").className = "show " + (cls || "");
+    $("otamsg").textContent = msg;
+    $("otafill").style.width = (100 * (frac || 0)) + "%";
+  }
+  function otaReply(ms) {
+    let f;
+    const p = new Promise((res, rej) => {
+      const t = setTimeout(() => {
+        const i = otaAcks.indexOf(f);
+        if (i >= 0) otaAcks.splice(i, 1);
+        rej(new Error("the dongle stopped answering"));
+      }, ms);
+      f = line => { clearTimeout(t); res(line); };
+      otaAcks.push(f);
+    });
+    p.catch(() => {});            // awaited later (or never, after an error)
+    return p;
+  }
+  async function sendRaw(text) {
+    if (!writer) throw new Error("the dongle was disconnected");
+    await writer.write(new TextEncoder().encode(text + "\r\n"));
+  }
+  function b64(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+  function answer(line) { return line.replace(/^OTA (error )?/, ""); }
+  async function updateOver() {
+    otaRunning = true; setConnected(true, "Connected: updating");
+    $("updsteps").style.display = "none";
+    otaShow("", "Downloading the firmware…", 0);
+    let started = false;
+    try {
+      const r = await fetch(`firmware/${fw.variant}/btbridge.bin`, { cache: "no-cache" });
+      if (!r.ok) throw new Error(`couldn't download the firmware (${r.status})`);
+      const img = new Uint8Array(await r.arrayBuffer());
+      if (img[0] !== 0xE9 || img.length < 1024) throw new Error("the downloaded file isn't a firmware image");
+      const ver = new TextDecoder().decode(img.subarray(48, 80)).split("\0")[0];
+      const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", img))]
+        .map(b => b.toString(16).padStart(2, "0")).join("");
+      otaShow("", `Sending firmware ${ver} to the dongle…`, 0);
+      let reply = otaReply(15000);
+      await sendRaw(`ota begin ${img.length} ${hash}`);
+      let line = await reply;
+      if (!/^OTA ready/.test(line)) throw new Error(answer(line));
+      started = true;
+      const chunk = Math.min(+line.split(" ")[2] || 512, 1536);
+      const WINDOW = 4, pending = [];            // a few lines in flight; USB itself holds back the rest
+      let off = 0, done = 0;
+      while (off < img.length || pending.length) {
+        while (off < img.length && pending.length < WINDOW) {
+          const part = img.subarray(off, off + chunk);
+          pending.push(otaReply(20000));         // erasing as it goes can take a moment
+          await sendRaw(`ota data ${off} ${b64(part)}`);
+          off += part.length;
+        }
+        line = await pending.shift();
+        if (!/^OTA ok \d+/.test(line)) throw new Error(answer(line));
+        done = +line.split(" ")[2];
+        otaShow("", `Sending firmware ${ver} to the dongle… ${Math.floor(100 * done / img.length)}%`,
+                done / img.length);
+      }
+      otaShow("", "Checking the firmware on the dongle…", 1);
+      reply = otaReply(30000);
+      await sendRaw("ota end");
+      line = await reply;
+      if (!/^OTA done/.test(line)) throw new Error(answer(line));
+      updating = true; fwBeforeUpdate = fw.version;
+      otaShow("", `Firmware ${ver} is on the dongle. It restarts now; this page reconnects by itself.`, 1);
+    } catch (e) {
+      otaAcks.length = 0;
+      if (started) try { await sendRaw("ota abort"); } catch (e2) {}
+      otaShow("fail", "Update failed: " + e.message + ". The dongle keeps running its current firmware.", 0);
+    }
+    otaRunning = false;
+    if (port) setConnected(true, "Connected");
   }
   function installer(variant) {
     const b = document.createElement("esp-web-install-button");
@@ -347,8 +459,16 @@
   function step(n) {
     for (let i = 1; i <= 3; i++) $("s" + i).className = i < n ? "done" : i === n ? "cur" : "";
   }
-  $("update").onclick = async () => {
+  $("update").onclick = () => {
+    if (!port || otaRunning) return;
+    if (fw && fw.variant && fw.ota && fw.ota.spare) return updateOver();
+    if (confirm("This update goes through flash mode: until it's done, keyboards and mice connected through the " +
+                "dongle stop working, and the next steps need a click. Have another mouse or keyboard ready " +
+                "(a laptop's own works).\n\nGo on?")) updateFlashMode();
+  };
+  async function updateFlashMode() {
     if (!port) return;
+    $("otabox").className = "";
     const p = port;
     updating = true; fwBeforeUpdate = fw ? fw.version : null;
     const box = $("installers"); box.innerHTML = "";
@@ -367,7 +487,7 @@
       $("state").textContent = "Couldn't put it in flash mode (" + e.message + "). Tap the button 3 times, then hold it 1.5 s, and go on with step 2.";
       step(2);
     }
-  };
+  }
 
   // ---- serial port ----------------------------------------------------------------------------------------
   function setConnected(on, msg) {
@@ -375,6 +495,7 @@
     $("connect").textContent = on ? "Disconnect" : "Connect";
     document.body.classList.toggle("on", on || updating);
     for (const id of ["diag", "send", "cmd", "forgetall", "update"]) $(id).disabled = !on;
+    if (otaRunning) $("update").disabled = true;
     if (!on) { pairing = false; }
     pairButtons();
   }
@@ -389,7 +510,37 @@
       }
     } catch (e) { /* unplugged or closed */ }
     finally { try { reader.releaseLock(); } catch (e) {} reader = null; }
-    if (port === p) await disconnect(keepConnected ? "Disconnected. Plug the dongle back in: this page reconnects by itself." : "Disconnected");
+    if (port !== p) return;                          // closed on purpose (Disconnect, flash mode)
+    // The port went away by itself: unplugged, or the dongle restarted (after an update over the console).
+    // Keep the will to reconnect; the "connect" event normally brings it back, hunt() covers a missed one.
+    await disconnect(keepConnected ? (updating ? "The dongle is restarting… this page reconnects by itself." :
+                     "Disconnected. Plug the dongle back in: this page reconnects by itself.") : "Disconnected", true);
+    if (keepConnected) hunt();
+  }
+  // Reopen a port the user already picked (no picker needed), once; both the "connect" event and hunt() use it.
+  let reopening = false;
+  async function reopen(p, tries) {
+    if (port || reopening || !keepConnected || p.getInfo().usbProductId === ROM_PID) return false;
+    reopening = true;
+    $("state").textContent = "Reconnecting…";
+    try { await openPort(p, tries); return true; }
+    catch (e) { return false; }
+    finally { reopening = false; }
+  }
+  let hunting = false;
+  async function hunt() {
+    if (hunting) return;
+    hunting = true;
+    const end = Date.now() + 20000;
+    while (Date.now() < end && keepConnected && !port) {
+      await new Promise(r => setTimeout(r, 1500));
+      if (port || !keepConnected) break;
+      for (const p of await navigator.serial.getPorts())
+        if (p.getInfo().usbVendorId === 0x303a && await reopen(p, 1)) break;
+    }
+    hunting = false;
+    if (!port && keepConnected) $("state").textContent =
+      "Not connected. Plug the dongle back in (this page reconnects by itself), or click Connect.";
   }
   async function openPort(p, tries) {
     for (let i = 0; ; i++) {
@@ -439,7 +590,9 @@
       const p = e.target;
       if (port || !keepConnected || p.getInfo().usbProductId === ROM_PID) return;
       $("state").textContent = "Reconnecting…";
-      setTimeout(() => openPort(p, 6).catch(err => setConnected(false, "Couldn't reopen the port: " + err.message)), 1200);
+      setTimeout(async () => {
+        if (!(await reopen(p, 6)) && !port && keepConnected) hunt();
+      }, 1200);
     });
   } else {
     $("connect").disabled = true;

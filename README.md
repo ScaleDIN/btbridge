@@ -60,8 +60,17 @@ drivers or software on the computer.
 
 Plug the dongle in normally, open the
 **[BTBridge console](https://scaledin.github.io/btbridge/console.html)** in Chrome or Edge, click **Connect**
-(pick the *BTBridge console* port), then **Update**. The page shows the version you have and the newest one,
-puts the dongle in flash mode by itself (no button) and picks the right build for your board. Then:
+(pick the *BTBridge console* port), then **Update**. The page shows the version you have and the newest one and
+picks the right build for your board.
+
+From firmware 1.2.0 on, that's all: the page sends the update while the dongle keeps working (your keyboard and
+mouse too), and the dongle restarts into the new version by itself. If the new version doesn't start properly,
+the dongle goes back to the old one.
+
+**Updating from 1.1.x (once):** older firmware can't update itself, so the page puts the dongle in flash mode
+(no button). From then until the update is done, **keyboards and mice connected through the dongle don't work**,
+and the next two steps need a click: have another mouse or keyboard ready (a laptop's own works; the windows also
+work with Tab, the arrow keys and Enter). Then:
 
 1. Click **Install** and pick the port called *USB JTAG/serial debug unit*. If it offers "Erase device", leave
    it unticked.
@@ -80,7 +89,7 @@ for other boards), put the board in flash mode (above), then:
 
 ```
 python -m pip install esptool
-python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.4.bin
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.2.0.bin
 ```
 
 This writes the complete image, so it also clears paired devices and settings. The dongle restarts into

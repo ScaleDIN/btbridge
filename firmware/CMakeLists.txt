@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.16)
 # bootloader_components/rescue_hook -> custom 2nd-stage bootloader hook (auto-picked up by IDF)
 
 # Release version (tools/release.py reads it; shown by the console 'status' and at start-up).
-set(PROJECT_VER "1.1.4")
+set(PROJECT_VER "1.2.0")
 
 # IDF finds components only when CMake runs; without this, adding or removing a folder under components/
 # (e.g. the patched esp_hid copy) kept compiling the old one until a manual reconfigure. A folder's time

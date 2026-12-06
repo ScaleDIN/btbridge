@@ -30,6 +30,7 @@
 #include "bt_hid.h"
 #include "lat.h"
 #include "ui.h"
+#include "ota.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 
@@ -113,6 +114,7 @@ static void rescue_task(void *arg)
 //   usblog                      USB events (mount, suspend, BIOS boot protocol) since power-on
 //   bgscan <0|1>                diagnostics: background reconnect scanning off/on
 //   connupd <addr> <min> <max> <lat> <to>   diagnostics: request connection parameters (1.25 ms / 10 ms units)
+//   ota [begin|data|end|abort ...]   firmware update into the spare app slot (protocol: ota.c)
 //   gpio <n> <0|1> | fill <r> <g> <b> | lcd
 static void shot_line(const char *line) { printf("%s\n", line); }
 
@@ -139,6 +141,7 @@ static void print_diag(void)
     printf("uptime %lld s, reset reason %d, unconfirmed boots %u, free heap %lu\n",
            (long long)(esp_timer_get_time() / 1000000), esp_reset_reason(), (unsigned)rescue_unconfirmed_boots(),
            (unsigned long)esp_get_free_heap_size());
+    ota_print_status();
     printf("--- USB\n");
     printf("mounted=%d suspended=%d kbd=%s mouse=%s leds=0x%02x\n", usb_mounted(), usb_suspended(),
            hid_kbd_is_boot() ? "boot" : "report", hid_mouse_is_boot() ? "boot" : "report", hid_kbd_leds());
@@ -150,12 +153,45 @@ static void print_diag(void)
     printf("=== end ===\n");
 }
 
+// One console line, assembled across reads (a long "ota data" line arrives in many USB packets).
+// Returns its length without the newline, or -1 if none is complete after waiting wait_ms.
+// An over-long line comes back empty (ignored) and ends a running update (its data would be missing).
+static int console_getline(char *buf, size_t size, uint32_t wait_ms)
+{
+    static size_t len;
+    static bool overflow;
+    static uint8_t in[256];
+    static size_t in_n, in_pos;
+    for (;;) {
+        if (in_pos == in_n) {
+            in_pos = 0;
+            in_n = usb_console_read(in, sizeof in, wait_ms);
+            if (!in_n) return -1;
+        }
+        int c = in[in_pos++];
+        if (c == '\r' || c == '\n') {                 // "\r\n" ends a line, then an empty one
+            if (overflow) ota_line_too_long();
+            int n = overflow ? 0 : (int)len;
+            buf[overflow ? 0 : len] = 0;
+            len = 0;
+            overflow = false;
+            return n;
+        }
+        if (len + 1 < size) buf[len++] = (char)c;
+        else overflow = true;
+    }
+}
+
 static void console_task(void *arg)
 {
-    char line[64];
+    static char line[OTA_LINE_MAX];
     while (1) {
-        if (!fgets(line, sizeof line, stdin)) { clearerr(stdin); vTaskDelay(pdMS_TO_TICKS(50)); continue; }
-        if (line[0] == '\r' || line[0] == '\n' || line[0] == 0) continue;   // empty line (or the \n of a \r\n)
+        if (console_getline(line, sizeof line, 1000) < 0) continue;
+        if (line[0] == 0) continue;                    // empty line (or the second newline of a \r\n)
+        if (strncmp(line, "ota", 3) == 0 && (line[3] == ' ' || line[3] == 0)) {
+            ota_console(line);
+            continue;
+        }
         int a = 0, b = 0, c = 0;
         if (strncmp(line, "shot", 4) == 0) {            // screen contents as hex (tools: see README)
             printf("SHOT %d %d\n", LCD_W, LCD_H);
@@ -261,7 +297,7 @@ static void console_task(void *arg)
         } else {
             printf("? diag | key <hex> [mod] | mouse <dx> <dy> [btn] | media <hex> | status | bt | pair [code|stop] [addr] | unpair <addr|all> |\n"
                    "  scan [secs] | btlog <0|1> | lat [reset] | reboot | rotate [0|180] | usblog | uitest |\n"
-                   "  gpio <n> <v> | fill <r> <g> <b> | lcd\n");
+                   "  ota | gpio <n> <v> | fill <r> <g> <b> | lcd\n");
         }
     }
 }
@@ -321,12 +357,17 @@ void app_main(void)
     xTaskCreate(console_task, "console", 4096, NULL, 2, NULL);
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     int held_ms = 0, tick = 0;
+    bool ota_confirmed = false;
     int taps = 0;
     bool press_in_menu = false, press_in_confirm = false, hold_done = false;
     int64_t tap_deadline = 0, overlay_until = 0, confirm_until = 0;   // confirm_until != 0: "Flash mode?" open
     while (1) {
         esp_task_wdt_reset();
         usb_log_poll();
+        if (!ota_confirmed && rescue_is_healthy()) {    // ran 8 s without a crash: keep this image
+            ota_confirmed = true;
+            ota_confirm();
+        }
         int64_t now = now_ms();
         bool down = gpio_get_level(PIN_BUTTON) == 0;
 

@@ -11,8 +11,11 @@ Variants: the Pocket-Dongle-S3-0.96 with its screen (firmware/build), the genuin
 (firmware/build_tdongle, CONFIG_BTBRIDGE_TDONGLE) and any other ESP32-S3 board without a screen
 (firmware/build_generic, CONFIG_BTBRIDGE_HEADLESS, 4 MB layout). Reads the version from firmware/CMakeLists.txt
 (PROJECT_VER), checks each build is that version, then writes:
-- docs/firmware/<variant>/{bootloader,partition-table,btbridge}.bin + docs/manifest[-tdongle|-generic].json: the browser
-  installer (docs/index.html, served by GitHub Pages). Flashing the three parts keeps the paired devices.
+- docs/firmware/<variant>/{bootloader,partition-table,ota_data_initial,btbridge}.bin + docs/manifest[-tdongle|-generic].json:
+  the browser installer (docs/index.html, served by GitHub Pages). Flashing the four parts keeps the paired devices.
+  ota_data_initial (blank) makes the board start the app in the first slot: needed after a console update
+  (docs/console.html, firmware 1.2.0+) left it running from the second one. btbridge.bin is also what the console
+  sends for such an update. Offsets come from each build's flasher_args.json (the app is at 0x20000 since 1.2.0).
 - dist/btbridge[-tdongle|-generic]-v<version>.bin: one full image per variant to write at 0x0 with esptool (a fresh install;
   it also clears paired devices and settings, because the image covers the settings area with blank flash).
 Needs Python 3 with esptool (5.x).
@@ -32,9 +35,17 @@ VARIANTS = [  # (name, build dir, flash size, manifest, docs folder, image prefi
      "btbridge-tdongle"),
     ("generic ESP32-S3", FW / "build_generic", "4MB", "manifest-generic.json", "firmware/generic", "btbridge-generic"),
 ]
-PARTS = [(0x0, "bootloader/bootloader.bin", "bootloader.bin"),
-         (0x8000, "partition_table/partition-table.bin", "partition-table.bin"),
-         (0x10000, "btbridge.bin", "btbridge.bin")]
+
+
+def parts(build):
+    """[(offset, file in the build, name in docs/firmware/<variant>/)] in flash order, as idf.py flash writes them."""
+    files = json.loads((build / "flasher_args.json").read_text(encoding="utf-8"))["flash_files"]
+    out = sorted((int(off, 16), src, Path(src).name) for off, src in files.items())
+    names = [dst for _, _, dst in out]
+    for need in ("bootloader.bin", "partition-table.bin", "ota_data_initial.bin", "btbridge.bin"):
+        if need not in names:
+            sys.exit(f"{build.relative_to(ROOT)}: {need} missing from flasher_args.json (two-slot partition table?)")
+    return out
 
 
 def version():
@@ -73,6 +84,9 @@ def main():
     for name, build, size, manifest_name, folder, prefix in VARIANTS:
         out = ROOT / "docs" / folder
         out.mkdir(parents=True, exist_ok=True)
+        PARTS = parts(build)
+        for f in out.glob("*.bin"):      # nothing left over from an older layout
+            f.unlink()
         for _, src, dst in PARTS:
             shutil.copy2(build / src, out / dst)
         manifest = {

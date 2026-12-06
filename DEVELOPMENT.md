@@ -56,7 +56,21 @@ writes the browser installer's files (`docs/manifest*.json`, `docs/firmware/<var
 variant in `dist/` for the GitHub release, and prints the `gh release create` line.
 
 **Browser tools (docs/):** `index.html` = ESP Web Tools installer (first install, from the ROM port).
-`console.html` = Web Serial console that also pairs, lists/forgets devices and updates. Its **Update** closes
+`console.html` = Web Serial console that also pairs, lists/forgets devices and updates.
+**Update from 1.2.0 on (no flash mode):** two app slots (`partitions*.csv`: otadata 0x10000, ota_0 0x20000, ota_1
+after it; NVS/PHY unchanged). The page downloads `firmware/<variant>/btbridge.bin`, sends `ota begin <size>
+<sha256>`, then `ota data <offset> <base64>` lines (1536 bytes each, 4 in flight, each answered `OTA ok <total>`),
+then `ota end` (`firmware/main/ota.c`). The dongle writes the spare slot while USB HID and Bluetooth keep running
+(erasing one 4 KB sector at a time), checks the hash, the image and its project name, switches the boot slot and
+restarts: keyboards and mice are gone only for that restart. Rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`):
+the new image starts once in "pending verify" and keeps itself only when rescue confirms health (8 s); a crash or
+replug before then and the bootloader starts the old slot (diag `ota: ... last update in ota_1 was undone`; the
+page reports it). The console reads lines up to 2 KB (`console_getline`), assembled across USB packets.
+**Why the first update to 1.2.0 still needs flash mode:** 1.1.x has one app slot and no update code, and a
+partition table can only change from flash mode. The page tells 1.1.x apart by the missing `ota: running` diag
+line, warns that keyboards and mice on the dongle go silent, and uses the old flow below. The installer writes
+`ota_data_initial.bin` too, so an install always starts slot 0 even after a console update ran slot 1.
+**Update before 1.2.0 (flash mode):** the page closes
 the console and reopens the same port at 1200 baud (the flash-mode trigger, as `tools/flash.py`), then shows an
 ESP Web Tools Install button for the running variant. ESP Web Tools' RTS reset afterwards lands in ROM download
 mode again on this chip, so `docs/restart.js` ("Restart the dongle/board", also on `index.html`) does esptool's
@@ -67,8 +81,9 @@ vanishes. The console then reopens the app port by itself (`navigator.serial` "c
 so keep this wording (or update the page):
 - `diag` fenced by `=== BTBridge diagnostics ===` / `=== end ===`, with `firmware <ver> (<board name>)` (variant:
   "generic", then "LilyGO" (T-Dongle), then "Dongle" in the name) and the `  bonded: <addr> "<name>" keyboard mouse (connected)` and
-  `  connected: "<name>" ... battery <n>%` lines from `bt_print_status`. The page sends `diag` itself and hides
-  those blocks from its log.
+  `  connected: "<name>" ... battery <n>%` lines from `bt_print_status`, and (1.2.0) `ota: running <slot>, spare
+  <slot>` (update without flash mode) / `, last update in <slot> was undone`. The page sends `diag` itself and hides
+  those blocks from its log. Update answers: `OTA ready|ok|done|error|aborted ...` (ota.c).
 - Pairing panel: `BT pairing for`, `BT connecting`, `BT PASSKEY`, `BT connected`, `BT pairing FAILED`,
   `BT connect failed`, `BT pairing timed out`, `BT pairing cancelled` (1.1.2; printed for `pair stop` and the
   button). `BT connected|disconnected|removed|forgot` refresh the device list. `pair code` (`bt_pair_code`) makes one pairing attempt
@@ -299,7 +314,8 @@ Ports: app = COM19 (VID 303A PID 4009; was COM18/PID 4001 in stage 0), ROM downl
    `python tools\flash.py flash build_crashtest` (run both from the repo root; `-B` is relative to the
    current folder) — board must show up as the ROM download port (PID 1001) by itself; then `python tools\flash.py` restores the normal build.
    Needed after changes to the bootloader, rescue code, USB init or early startup — not for every change.
-   Last run: 2026-11-30 (1.1.2 + crash recorder, dongle build) — passed.
+   Last run: 2026-12-06 (1.2.0, rollback bootloader, on the T-Dongle) — passed. Also tested then: a crashing
+   image sent with `flash.py ota build_crashtest` is undone by the bootloader (rollback), no flash mode needed.
 
 ## Gotchas found while setting this up
 

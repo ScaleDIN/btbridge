@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef void (*usb_baud_cb_t)(uint32_t baud);
 
@@ -9,6 +10,8 @@ typedef void (*usb_baud_cb_t)(uint32_t baud);
 void usb_init(usb_baud_cb_t on_baud);
 
 bool usb_mounted(void);
+// Console input from the CDC port: up to max bytes, waiting up to wait_ms for the first. Returns the count.
+size_t usb_console_read(void *buf, size_t max, uint32_t wait_ms);
 bool usb_suspended(void);
 
 // Keyboard: standard 8-byte boot report (modifier bits + up to 6 HID usage codes).

@@ -51,3 +51,7 @@ CONFIG_BT_GATTC_MAX_CACHE_CHAR=80
 CONFIG_BT_SMP_MAX_BONDS=8
 # remember each bonded device's GATT database: reconnects skip service discovery
 CONFIG_BT_GATTC_CACHE_NVS_FLASH=y
+
+# --- Updates over the console (main/ota.c): a new image that doesn't reach "healthy" (8 s) is undone by the
+# bootloader on the next start. Existing sdkconfig files carry this too (edit them, they win over this file).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
