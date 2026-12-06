@@ -80,7 +80,7 @@ for other boards), put the board in flash mode (above), then:
 
 ```
 python -m pip install esptool
-python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.3.bin
+python -m esptool --chip esp32s3 --after watchdog-reset write-flash 0 btbridge-v1.1.4.bin
 ```
 
 This writes the complete image, so it also clears paired devices and settings. The dongle restarts into

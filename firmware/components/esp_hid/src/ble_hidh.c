@@ -36,10 +36,34 @@ const char *gattc_evt_str(uint8_t event)
 }
 
 static SemaphoreHandle_t s_ble_hidh_cb_semaphore = NULL;
+/* BTBridge: the device esp_ble_hidh_dev_open() is setting up. Until it returns, the open owns it: a CLOSE for it
+ * only ends the open (any wait gets an error) and the open frees it, so no OPEN / CLOSE event is ever posted for a
+ * half-open device. Before, a link dropped during discovery (a pairing that timed out) queued a CLOSE that freed
+ * the device and the open then posted an OPEN for it: on_open() read freed memory (panic, 2026-12-06). */
+static esp_hidh_dev_t *s_opening = NULL;
+static SemaphoreHandle_t s_open_mutex = NULL;  // orders the open's hand-over against a CLOSE for the same device
+static int s_open_battery = -1;                // battery level read during setup, posted right after OPEN
 
-static inline void WAIT_CB(void)
+/* BTBridge: every wait for a GATT answer is bounded. When the link drops in the middle of setting up encryption
+ * (seen: a keyboard refusing a host whose bond was just removed, "BTM_SetEncryption not connected"), Bluedroid
+ * sends neither OPEN, SEARCH_CMPL nor CLOSE, and an unbounded wait hung the caller (the Bluetooth task) for good:
+ * no pairing, no "pair stop", no pairing timeout until a reboot. 45 s covers a passkey pairing (SMP times out
+ * after 30 s) plus service discovery. CB_RESET drops an answer that came after its wait had given up, so it
+ * can't end the next wait early. */
+#define CB_TIMEOUT_MS 45000
+
+static inline void CB_RESET(void)
 {
-    xSemaphoreTake(s_ble_hidh_cb_semaphore, portMAX_DELAY);
+    xSemaphoreTake(s_ble_hidh_cb_semaphore, 0);
+}
+
+static inline bool WAIT_CB(void)
+{
+    if (xSemaphoreTake(s_ble_hidh_cb_semaphore, pdMS_TO_TICKS(CB_TIMEOUT_MS)) == pdTRUE) {
+        return true;
+    }
+    ESP_LOGW(TAG, "no answer from the GATT client in %d ms", CB_TIMEOUT_MS);
+    return false;
 }
 
 static inline void SEND_CB(void)
@@ -58,11 +82,14 @@ static esp_gatt_status_t read_char(esp_gatt_if_t gattc_if, uint16_t conn_id, uin
     s_read_data_len = 0;
     *out = NULL;        // BTBridge: a failed read used to leave the caller's previous buffer here, which
     *out_len = 0;       // the PnP-ID branch then freed a second time (device name) -> heap corruption
+    CB_RESET();
     if (esp_ble_gattc_read_char(gattc_if, conn_id, handle, auth_req) != ESP_OK) {
         ESP_LOGE(TAG, "read_char failed");
         return ESP_GATT_ERROR;
     }
-    WAIT_CB();
+    if (!WAIT_CB()) {
+        return ESP_GATT_ERROR;
+    }
     if (s_read_status == ESP_GATT_OK) {
         *out = s_read_data_val;
         *out_len = s_read_data_len;
@@ -76,11 +103,14 @@ static esp_gatt_status_t read_descr(esp_gatt_if_t gattc_if, uint16_t conn_id, ui
     s_read_data_len = 0;
     *out = NULL;        // BTBridge: a failed read used to leave the caller's previous buffer here, which
     *out_len = 0;       // the PnP-ID branch then freed a second time (device name) -> heap corruption
+    CB_RESET();
     if (esp_ble_gattc_read_char_descr(gattc_if, conn_id, handle, auth_req) != ESP_OK) {
         ESP_LOGE(TAG, "esp_ble_gattc_read_char failed");
         return ESP_GATT_ERROR;
     }
-    WAIT_CB();
+    if (!WAIT_CB()) {
+        return ESP_GATT_ERROR;
+    }
     if (s_read_status == ESP_GATT_OK) {
         *out = s_read_data_val;
         *out_len = s_read_data_len;
@@ -286,6 +316,7 @@ static void read_device_services(esp_gatt_if_t gattc_if, esp_hidh_dev_t *dev)
 
 static void register_for_notify(esp_gatt_if_t gattc_if, esp_bd_addr_t bda, uint16_t handle)
 {
+    CB_RESET();
     if (esp_ble_gattc_register_for_notify(gattc_if, bda, handle) == ESP_OK) {   // BTBridge: no answer comes
         WAIT_CB();                                                             // when the call fails (link gone)
     }
@@ -293,6 +324,7 @@ static void register_for_notify(esp_gatt_if_t gattc_if, esp_bd_addr_t bda, uint1
 
 static void write_char_descr(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t handle, uint16_t value_len, uint8_t *value, esp_gatt_write_type_t write_type, esp_gatt_auth_req_t auth_req)
 {
+    CB_RESET();
     if (esp_ble_gattc_write_char_descr(gattc_if, conn_id, handle, value_len, value, write_type, auth_req) == ESP_OK) {
         WAIT_CB();      // BTBridge: as above, waiting after a failed call hung the caller forever
     }
@@ -307,6 +339,7 @@ static void attach_report_listeners(esp_gatt_if_t gattc_if, esp_hidh_dev_t *dev)
     esp_hidh_dev_report_t *report = dev->reports;
 
     //subscribe to battery notifications
+    s_open_battery = -1;
     if (dev->ble.battery_handle) {
         uint8_t *rdata = NULL;
         uint16_t rlen = 0;
@@ -315,12 +348,8 @@ static void attach_report_listeners(esp_gatt_if_t gattc_if, esp_hidh_dev_t *dev)
                 read_char(gattc_if, dev->ble.conn_id, dev->ble.battery_handle,
                           ESP_GATT_AUTH_REQ_NO_MITM, &rdata, &rlen) == ESP_GATT_OK &&
                 rlen >= 1 && rdata != NULL) {
-            esp_hidh_event_data_t p = {0};
-            p.battery.dev = dev;
-            p.battery.level = rdata[0];
-            esp_event_post_to(event_loop_handle, ESP_HIDH_EVENTS, ESP_HIDH_BATTERY_EVENT,
-                              &p, sizeof(esp_hidh_event_data_t), portMAX_DELAY);
-        }
+            s_open_battery = rdata[0];   // BTBridge: posted by the open right after OPEN (the app has no slot
+        }                                // for the device before on_open(), so an earlier event was lost)
         free(rdata);
 
         register_for_notify(gattc_if, dev->addr.bda, dev->ble.battery_handle);
@@ -541,10 +570,14 @@ void esp_hidh_gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
             ESP_LOGE(TAG, "CLOSE received for unknown device");
             break;
         }
-        if (!dev->connected) {
-            dev->status = p_data->close.reason;
+        xSemaphoreTake(s_open_mutex, portMAX_DELAY);
+        if (!dev->connected || dev == s_opening) {
+            dev->status = dev->connected ? ESP_GATT_ERROR : p_data->close.reason;
+            dev->connected = false;
             dev->ble.conn_id = -1;
-            SEND_CB();//return from open
+            s_read_status = ESP_GATT_ERROR;  // BTBridge: a read waiting now gets an error, not stale data
+            SEND_CB();//return from open (or from the read / write it is waiting for)
+            xSemaphoreGive(s_open_mutex);
         } else {
             dev->connected = false;
             dev->status = p_data->close.status;
@@ -559,6 +592,7 @@ void esp_hidh_gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
             } else {
                 esp_hidh_dev_free_inner(dev);
             }
+            xSemaphoreGive(s_open_mutex);
         }
         break;
     }
@@ -644,6 +678,7 @@ esp_err_t esp_ble_hidh_init(const esp_hidh_config_t *config)
 
     event_loop_handle = esp_hidh_get_event_loop();
     s_ble_hidh_cb_semaphore = xSemaphoreCreateBinary();
+    s_open_mutex = xSemaphoreCreateMutex();
     ESP_RETURN_ON_FALSE(s_ble_hidh_cb_semaphore,
                         ESP_ERR_NO_MEM, TAG, "Allocation failed");
 
@@ -692,6 +727,8 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(esp_bd_addr_t bda, esp_ble_addr_type_t add
     memcpy(dev->addr.bda, bda, sizeof(esp_bd_addr_t));
     dev->ble.address_type = address_type;
     dev->ble.appearance = ESP_HID_APPEARANCE_GENERIC;
+    dev->ble.conn_id = -1;               // BTBridge: calloc's 0 is a real connection id (another device's)
+    s_opening = dev;
 
     esp_ble_gatt_creat_conn_params_t creat_conn_params = {0};
     memcpy(&creat_conn_params.remote_bda, dev->addr.bda, ESP_BD_ADDR_LEN);
@@ -700,17 +737,28 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(esp_bd_addr_t bda, esp_ble_addr_type_t add
     creat_conn_params.is_direct = true;
     creat_conn_params.is_aux = false;
     creat_conn_params.phy_mask = 0x0;
+    CB_RESET();
     ret = esp_ble_gattc_enh_open(hid_gattc_if,
                                  &creat_conn_params);
     if (ret) {
+        s_opening = NULL;
         esp_hidh_dev_free_inner(dev);
         ESP_LOGE(TAG, "esp_ble_gattc_enh_open failed: %d", ret);
         return NULL;
     }
-    WAIT_CB();
+    if (!WAIT_CB()) {                    // BTBridge: no OPEN / SEARCH_CMPL / CLOSE came: give up cleanly
+        ESP_LOGE(TAG, "dev open timed out");
+        if (dev->ble.conn_id >= 0) {
+            esp_ble_gattc_close(hid_gattc_if, dev->ble.conn_id);
+        }
+        esp_ble_gap_disconnect(dev->addr.bda);   // a link that is still up (no harm if there is none)
+        dev->ble.conn_id = -1;
+        dev->status = ESP_GATT_ERROR;
+    }
     if (dev->ble.conn_id < 0) {
         ret = dev->status;
         ESP_LOGE(TAG, "dev open failed! status: 0x%x", dev->status);
+        s_opening = NULL;
         esp_hidh_dev_free_inner(dev);
         return NULL;
     }
@@ -721,15 +769,31 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(esp_bd_addr_t bda, esp_ble_addr_type_t add
     dev->dump = esp_ble_hidh_dev_dump;
 
     read_device_services(hid_gattc_if, dev);
-
-    if (event_loop_handle) {
+    attach_report_listeners(hid_gattc_if, dev);   // BTBridge: before OPEN (it used to follow it), so the whole
+                                                  // setup is covered by s_opening; inputs before on_open() are
+                                                  // dropped by the app (no slot yet), as before
+    xSemaphoreTake(s_open_mutex, portMAX_DELAY);
+    if (dev->ble.conn_id < 0) {                   // BTBridge: the link went during setup (CLOSE ended it)
+        s_opening = NULL;
+        xSemaphoreGive(s_open_mutex);
+        ESP_LOGE(TAG, "dev open failed: link lost during setup");
+        esp_hidh_dev_free_inner(dev);
+        return NULL;
+    }
+    if (event_loop_handle) {                      // posted before a CLOSE can be: on_open() always comes first
         esp_hidh_event_data_t p = {0};
         p.open.status = ESP_OK;
         p.open.dev = dev;
         esp_event_post_to(event_loop_handle, ESP_HIDH_EVENTS, ESP_HIDH_OPEN_EVENT, &p, sizeof(esp_hidh_event_data_t), portMAX_DELAY);
+        if (s_open_battery >= 0) {               // the level read during setup, after OPEN
+            esp_hidh_event_data_t b = {0};
+            b.battery.dev = dev;
+            b.battery.level = (uint8_t)s_open_battery;
+            esp_event_post_to(event_loop_handle, ESP_HIDH_EVENTS, ESP_HIDH_BATTERY_EVENT, &b, sizeof(esp_hidh_event_data_t), portMAX_DELAY);
+        }
     }
-
-    attach_report_listeners(hid_gattc_if, dev);
+    s_opening = NULL;                             // from here a CLOSE is a normal close (event, freed by the wrapper)
+    xSemaphoreGive(s_open_mutex);
     return dev;
 }
 
